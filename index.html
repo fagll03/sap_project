@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="SAP 프로젝트 통합 관리 포털" />
+    <title>SAP Project Hub</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main id="login-screen" class="login-screen">
+      <section class="login-panel">
+        <div class="login-brand"><img class="login-logo" src="BxT%20로고/BXT%20logo1.png" alt="BXT solution" /><span>SAP PROJECT HUB</span></div>
+        <p class="eyebrow">WORKSPACE ACCESS</p><h1>프로젝트에 로그인</h1><p class="login-copy">계정의 역할에 따라 필요한 업무 화면으로 바로 연결됩니다.</p>
+        <form id="login-form" class="login-form">
+          <label>아이디<input name="userId" type="text" placeholder="아이디를 입력하세요" required maxlength="40" /></label>
+          <label>비밀번호<input name="password" type="password" placeholder="비밀번호를 입력하세요" required minlength="1" /></label>
+          <label>로그인 역할 <small>데모용</small><select name="role"><option value="consultant">컨설턴트</option><option value="pi">PI</option><option value="admin">관리자</option></select></label>
+          <button class="login-submit" type="submit">로그인</button>
+        </form>
+        <p class="login-help">관리자: 프로젝트 관리 · PI / 컨설턴트: 프로젝트 진행 현황</p>
+      </section>
+    </main>
+
+    <main id="project-picker" class="project-picker is-hidden">
+      <header class="picker-header">
+        <a class="brand" href="#"><img class="brand-logo" src="BxT%20로고/BXT%20logo1.png" alt="BXT solution" /><span>SAP<br />PROJECT HUB</span></a>
+        <div class="picker-actions"><span class="demo-badge">DEMO WORKSPACE</span><button class="admin-button" id="open-admin" type="button">프로젝트 관리</button><button class="create-project-button" id="open-create-project" type="button">+ 프로젝트 생성</button></div>
+      </header>
+
+      <section class="picker-hero">
+        <p class="eyebrow">PROJECT MANAGEMENT PORTAL</p>
+        <h1>프로젝트 진행 현황</h1>
+        <p>진행 중인 업무를 빠르게 확인하고, 완료된 프로젝트의<br />기록과 산출물도 언제든 다시 살펴볼 수 있습니다.</p>
+      </section>
+
+      <section class="project-section" aria-labelledby="active-projects-title">
+        <div class="section-heading"><div><p class="eyebrow">ACTIVE</p><h2 id="active-projects-title">진행 중인 프로젝트 <span id="active-count">2</span></h2></div><button class="text-button" id="create-project-inline" type="button">새 프로젝트 만들기 ↗</button></div>
+        <div id="active-project-grid" class="project-grid active-project-grid" aria-label="진행 중인 프로젝트"></div>
+      </section>
+
+      <section class="project-section completed-section" aria-labelledby="completed-projects-title">
+        <div class="section-heading"><div><p class="eyebrow">ARCHIVE</p><h2 id="completed-projects-title">완료된 프로젝트 <span id="completed-count">1</span></h2></div><p class="section-hint">완료일 기준 최근 프로젝트</p></div>
+        <div id="completed-project-grid" class="project-grid completed-project-grid" aria-label="완료된 프로젝트"></div>
+      </section>
+      <footer class="picker-footer"><span>© 2026 SAP PROJECT HUB</span><span id="project-total">3 PROJECTS AVAILABLE</span></footer>
+    </main>
+
+    <main id="admin-workspace" class="admin-workspace is-hidden">
+      <aside class="admin-sidebar">
+        <div class="brand admin-back"><img class="brand-logo" src="BxT%20로고/BXT%20logo1.png" alt="BXT solution" /><span>SAP PROJECT HUB</span></div>
+        <p class="admin-label">GLOBAL ADMIN</p>
+        <nav class="admin-nav" aria-label="관리자 메뉴">
+          <button class="active" data-admin-view="projects" type="button">프로젝트 관리</button>
+          <button data-admin-view="wbs-master" type="button">WBS 항목 관리</button>
+          <button data-admin-view="interview-master" type="button">현업 인터뷰 항목 관리</button>
+        </nav>
+      </aside>
+      <section class="admin-content"><header class="admin-header"><span>프로젝트 관리</span><div class="admin-header-actions"><button id="admin-logout" type="button">로그아웃</button></div></header><div id="admin-view-root" class="admin-view-root"></div></section>
+    </main>
+
+    <div class="modal-backdrop is-hidden" id="project-modal" role="presentation">
+      <section class="project-modal" role="dialog" aria-modal="true" aria-labelledby="project-modal-title">
+        <button class="modal-close" id="close-project-modal" type="button" aria-label="닫기">×</button>
+        <p class="eyebrow">NEW PROJECT</p><h2 id="project-modal-title">프로젝트 생성</h2>
+        <p class="modal-copy">기본 정보를 입력하면 진행 중인 프로젝트 목록에 바로 추가됩니다.</p>
+        <form id="create-project-form">
+          <label>프로젝트명<input name="name" type="text" placeholder="예: ABC S/4HANA 전환" required maxlength="60" /></label>
+          <label>프로젝트 유형<input name="type" type="text" placeholder="예: S/4HANA · 구축" required maxlength="40" /></label>
+          <div class="date-fields"><label>시작일<input name="startDate" type="month" required /></label><label>종료 예정일<input name="endDate" type="month" required /></label></div>
+          <div class="form-actions"><button class="button-secondary" id="cancel-create-project" type="button">취소</button><button class="create-project-button" type="submit">프로젝트 생성</button></div>
+        </form>
+      </section>
+    </div>
+
+    <main id="workspace" class="workspace is-hidden">
+      <aside class="sidebar">
+        <div class="sidebar-top"><div class="brand back-button"><img class="brand-logo" src="BxT%20로고/BXT%20logo1.png" alt="BXT solution" /><span>SAP PROJECT HUB</span></div><button class="mobile-close" id="mobile-close" type="button">×</button></div>
+        <div class="current-project"><strong id="current-project-name">NEXON Cloud ERP 전환</strong></div>
+        <nav class="side-nav" aria-label="프로젝트 메뉴">
+          <section class="nav-group"><button class="nav-parent" type="button"><span>01</span> 프로젝트 준비 <i>⌄</i></button><div class="nav-sub"><button data-view="project-overview">프로젝트 개요</button><button data-view="project-members">조직 및 역할</button><button data-view="project-documents">착수 산출물</button></div></section>
+          <section class="nav-group open"><button class="nav-parent" type="button"><span>02</span> 진행 관리 <i>⌃</i></button><div class="nav-sub"><button class="active" data-view="dashboard">진행 현황</button><button data-view="wbs">WBS</button><button data-view="weekly">주간업무 실적</button><button data-view="minutes">회의록</button><button data-view="issues">이슈 관리 <b>3</b></button></div></section>
+          <section class="nav-group"><button class="nav-parent" type="button"><span>03</span> 분석 <i>⌄</i></button><div class="nav-sub"><button data-view="analysis">업무현황 분석</button><button data-view="as-is">As-Is 분석</button><button data-view="interviews">현업 인터뷰</button></div></section>
+          <section class="nav-group"><button class="nav-parent" type="button"><span>04</span> 설계 <i>⌄</i></button><div class="nav-sub"><button data-view="key-field">Key Field 정의</button><button data-view="process">비즈니스 프로세스</button><button data-view="design-docs">설계 산출물</button></div></section>
+          <section class="nav-group"><button class="nav-parent" type="button"><span>05</span> 구현 <i>⌄</i></button><div class="nav-sub"><button data-view="development">개발 현황</button><button data-view="testing">테스트 관리</button><button data-view="release">이행 관리</button></div></section>
+        </nav>
+        <div class="sidebar-footer"><button class="return-admin-button is-hidden" id="return-to-admin" type="button">← 관리자 화면으로</button><div class="user-card"><span class="avatar">HJ</span><div><strong id="user-name">Hyunjin</strong><small id="user-role">Project Manager</small></div><button id="logout" type="button" aria-label="로그아웃">•••</button></div></div>
+      </aside>
+
+      <section class="content-shell">
+        <header class="workspace-header"><button id="mobile-menu" type="button" aria-label="메뉴 열기">☰</button><div class="breadcrumbs"><span id="crumb-parent">진행 관리</span><b>/</b><strong id="crumb-current">진행 현황</strong></div><div class="header-actions"><button class="icon-button" type="button" aria-label="검색">⌕</button><button class="icon-button" type="button" aria-label="알림">♧<i></i></button><button class="new-button" id="new-item" type="button">+ 새 항목</button></div></header>
+        <div id="view-root" class="view-root"></div>
+      </section>
+    </main>
+    <div id="toast" class="toast" role="status"></div>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script src="script.js"></script>
+  </body>
+</html>
