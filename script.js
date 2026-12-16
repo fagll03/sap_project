@@ -15,12 +15,16 @@ const projectModal = document.querySelector('#project-modal');
 const createProjectForm = document.querySelector('#create-project-form');
 
 const defaultProjects = [
-  { id:'nexon', name:'NEXON Cloud ERP 전환', type:'S/4HANA', startDate:'2026-03', endDate:'2027-02', state:'IN PROGRESS', active:true, featured:true },
-  { id:'amore', name:'AMORE DX 고도화', type:'SAP ERP', startDate:'2026-09', endDate:'2027-05', state:'PLANNING', active:true },
-  { id:'hanwha', name:'HANWHA 운영 지원', type:'SAP 운영', startDate:'2025-01', endDate:'2025-12', state:'COMPLETED', active:false }
+  { id:'nexon', name:'NEXON Cloud ERP 전환', client:'NEXON', type:'S/4HANA', startDate:'2026-03', endDate:'2027-02', state:'IN PROGRESS', active:true, featured:true },
+  { id:'amore', name:'AMORE DX 고도화', client:'AMOREPACIFIC', type:'SAP ERP', startDate:'2026-09', endDate:'2027-05', state:'PLANNING', active:true },
+  { id:'hanwha', name:'HANWHA 운영 지원', client:'HANWHA', type:'SAP 운영', startDate:'2025-01', endDate:'2025-12', state:'COMPLETED', active:false }
 ];
+const projectsStorageKey = 'sap-project-hub-projects';
+const projectsStorageVersionKey = 'sap-project-hub-projects-version';
 let projects = [...defaultProjects];
-try { const saved = JSON.parse(localStorage.getItem('sap-project-hub-projects')); if (Array.isArray(saved)) projects = [...defaultProjects, ...saved]; } catch (_) { /* use the built-in demo projects */ }
+try { const saved = JSON.parse(localStorage.getItem(projectsStorageKey)); if (Array.isArray(saved)) projects = localStorage.getItem(projectsStorageVersionKey) === '2' ? saved : [...defaultProjects, ...saved]; } catch (_) { /* use the built-in demo projects */ }
+const legacyProjectClients = { nexon:'NEXON', amore:'AMOREPACIFIC', hanwha:'HANWHA' };
+projects = projects.map(project => project.client ? project : { ...project, client:legacyProjectClients[project.id] || '' });
 let selectedProjectId = null;
 const workspaceStateKey = 'sap-project-hub-workspace';
 const authStateKey = 'sap-project-hub-auth';
@@ -88,6 +92,7 @@ function compareWbsCode(left, right) { const leftParts = String(left || '').spli
 function normalizeWbsCode(value) { const code = String(value || '').trim(); if (!/^\d+(\.\d+)*$/.test(code)) return null; return code.split('.').map(part => String(Number(part))).join('.'); }
 function sortWbsItems(items) { return items.sort((left, right) => compareWbsCode(left.code, right.code)); }
 function saveWbsData() { sortWbsItems(wbsCatalog); Object.values(projectWbs).forEach(sortWbsItems); try { localStorage.setItem(wbsCatalogKey, JSON.stringify(wbsCatalog)); localStorage.setItem(wbsCatalogVersionKey, '1'); localStorage.setItem(projectWbsKey, JSON.stringify(projectWbs)); } catch (_) { /* creation still works for this session */ } }
+function saveProjects() { try { localStorage.setItem(projectsStorageKey, JSON.stringify(projects)); localStorage.setItem(projectsStorageVersionKey, '2'); } catch (_) { /* changes still work for this session */ } }
 function currentProjectWbs() { return selectedProjectId ? sortWbsItems(projectWbs[selectedProjectId] || []) : []; }
 sortWbsItems(wbsCatalog);
 
@@ -119,10 +124,21 @@ function saveWorkspaceState() {
 
 function escapeHtml(value) { return String(value).replace(/[&<>'"]/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', "'":'&#39;', '"':'&quot;' })[char]); }
 function monthLabel(value) { return value ? value.replace('-', '.') : '일정 미정'; }
+function projectHasStarted(project, today = new Date()) {
+  const [year, month] = String(project.startDate || '').split('-').map(Number);
+  if (!year || !month) return false;
+  return year < today.getFullYear() || (year === today.getFullYear() && month <= today.getMonth() + 1);
+}
+function projectHasFinished(project, today = new Date()) {
+  const [year, month] = String(project.endDate || '').split('-').map(Number);
+  if (project.state === 'COMPLETED') return true;
+  return Boolean(year && month && (year < today.getFullYear() || (year === today.getFullYear() && month < today.getMonth() + 1)));
+}
+function canDeleteProject(project) { return !projectHasStarted(project) && !projectHasFinished(project); }
 function projectCard(project, index) {
   const classes = ['project-card']; if (project.featured) classes.push('featured'); if (!project.active) classes.push('completed');
   const name = escapeHtml(project.name).replace(/\s+/, '<br />');
-  return `<button class="${classes.join(' ')}" data-project-id="${escapeHtml(project.id)}" type="button"><span class="card-no">${String(index + 1).padStart(2, '0')}</span><span class="project-state">${escapeHtml(project.state)}</span><strong>${name}</strong><span class="project-meta">${escapeHtml(project.type)} · ${monthLabel(project.startDate)} — ${monthLabel(project.endDate)}</span><span class="card-arrow">↗</span>${project.featured ? '<i class="card-orbit"></i>' : ''}</button>`;
+  return `<button class="${classes.join(' ')}" data-project-id="${escapeHtml(project.id)}" type="button"><span class="card-no">${String(index + 1).padStart(2, '0')}</span><span class="project-state">${escapeHtml(project.state)}</span><strong>${name}</strong><span class="project-meta">${escapeHtml(project.client || project.type || '')} · ${monthLabel(project.startDate)} — ${monthLabel(project.endDate)}</span><span class="card-arrow">↗</span>${project.featured ? '<i class="card-orbit"></i>' : ''}</button>`;
 }
 function renderProjects() {
   const active = projects.filter(project => project.active); const completed = projects.filter(project => !project.active);
@@ -203,7 +219,40 @@ function bindInterviewsView() {
 
 let currentAdminView = 'projects';
 let editingMasterWbsId = null;
-function adminProjectsView() { const cards = projects.map(project => `<article class="admin-project-card" data-open-project="${escapeHtml(project.id)}" role="button" tabindex="0" aria-label="${escapeHtml(project.name)} 프로젝트 열기"><div><span>${escapeHtml(project.state)}</span><h2>${escapeHtml(project.name)}</h2><p>${escapeHtml(project.type)} · ${escapeHtml(monthLabel(project.startDate))} — ${escapeHtml(monthLabel(project.endDate))}</p></div><div><small>등록 WBS ${projectWbs[project.id]?.length || 0}개</small><span class="row-action">프로젝트 열기 →</span></div></article>`).join(''); return `<div class="admin-page-heading"><p class="eyebrow">PROJECT ADMIN</p><h1>프로젝트 관리</h1></div><div class="admin-page-action"><button class="new-button" id="admin-create-project" type="button">+ 프로젝트 생성</button></div><section class="admin-project-list">${cards}</section>`; }
+function adminProjectsView() {
+  const rows = projects.map((project, index) => {
+    const readOnly = value => `<span class="project-readonly">${escapeHtml(value || '—')}</span>`;
+    return `<tr class="project-admin-row" data-open-project="${escapeHtml(project.id)}" tabindex="0" role="button" aria-label="${escapeHtml(project.name)} 프로젝트 열기"><td>${String(index + 1).padStart(2, '0')}</td><td>${readOnly(project.name)}</td><td>${readOnly(project.client)}</td><td>${readOnly(project.state)}</td><td>${readOnly(monthLabel(project.startDate))}</td><td>${readOnly(monthLabel(project.endDate))}</td></tr>`;
+  }).join('') || '<tr><td class="empty-table" colspan="6">등록된 프로젝트가 없습니다.</td></tr>';
+  return `<div class="admin-page-heading"><p class="eyebrow">PROJECT ADMIN</p><h1>프로젝트 관리</h1><p>프로젝트를 선택하면 상세 화면으로 이동합니다.</p></div><div class="admin-page-action"><button class="new-button" id="admin-create-project" type="button">+ 프로젝트 생성</button></div><div class="data-table project-admin-table"><table><thead><tr><th>No.</th><th>프로젝트명</th><th>고객사</th><th>상태</th><th>시작일</th><th>종료일</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function bindProjectAdminTable() {
+  document.querySelectorAll('[data-project-save]').forEach(button => button.addEventListener('click', () => {
+    const row = button.closest('[data-project-row]'); const project = projects.find(item => item.id === button.dataset.projectSave);
+    if (!row || !project) return;
+    const value = field => row.querySelector(`[data-project-field="${field}"]`)?.value.trim() || project[field] || '';
+    const name = value('name'); const client = value('client'); const startDate = value('startDate'); const endDate = value('endDate'); const state = value('state');
+    if (projectHasFinished(project)) { notice('종료된 프로젝트는 수정할 수 없습니다.'); return; }
+    if ((!started && (!name || !client || !startDate)) || !endDate) { notice('프로젝트명, 고객사, 시작일, 종료일을 모두 입력해 주세요.'); return; }
+    if (startDate > endDate) { notice('종료일은 시작일 이후로 입력해 주세요.'); return; }
+    if (projectHasStarted(project)) {
+      if (name !== project.name || client !== project.client || startDate !== project.startDate || state !== project.state) { notice('시작일이 도래한 프로젝트는 종료일만 수정할 수 있습니다.'); return; }
+      Object.assign(project, { endDate });
+    } else {
+      Object.assign(project, { name, client, startDate, endDate, state, active:state !== 'COMPLETED' });
+    }
+    saveProjects(); renderProjects(); renderAdmin('projects'); notice(`${name} 프로젝트 정보를 저장했습니다.`);
+  }));
+  document.querySelectorAll('[data-project-delete]').forEach(button => button.addEventListener('click', () => {
+    const project = projects.find(item => item.id === button.dataset.projectDelete); if (!project) return;
+    if (!canDeleteProject(project)) { notice('시작일이 도래했거나 종료된 프로젝트는 삭제할 수 없습니다.'); return; }
+    const wbsCount = projectWbs[project.id]?.length || 0; const interviewCount = projectInterviews[project.id]?.length || 0;
+    if (!window.confirm(`${project.name} 프로젝트를 삭제할까요?\n연결된 WBS ${wbsCount}개와 인터뷰 ${interviewCount}개도 함께 삭제됩니다.`)) return;
+    projects = projects.filter(item => item.id !== project.id); delete projectWbs[project.id]; delete projectInterviews[project.id];
+    if (selectedProjectId === project.id) selectedProjectId = null;
+    saveProjects(); saveWbsData(); saveInterviewData(); renderProjects(); renderAdmin('projects'); notice(`${project.name} 프로젝트를 삭제했습니다.`);
+  }));
+}
 function downloadWbsCatalog() { const escapeCsv = value => `"${String(value ?? '').replaceAll('"', '""')}"`; const rows = [['WBS ID','Level','업무명','모듈','담당자','산출물'], ...wbsCatalog.map(item => [item.code, item.level || '', item.name, item.module, item.owner, item.description])]; const csv = `\uFEFF${rows.map(row => row.map(escapeCsv).join(',')).join('\r\n')}`; const url = URL.createObjectURL(new Blob([csv], { type:'text/csv;charset=utf-8' })); const link = document.createElement('a'); link.href = url; link.download = `WBS_템플릿_${new Date().toISOString().slice(0, 10)}.csv`; document.body.append(link); link.click(); link.remove(); URL.revokeObjectURL(url); }
 function adminWbsView() {
   const input = (field, value, label) => `<input class="master-wbs-input" data-master-wbs-field="${field}" value="${escapeHtml(value || '')}" aria-label="${label}" />`;
@@ -258,6 +307,7 @@ function renderAdmin(view = currentAdminView) {
   document.querySelector('#delete-selected-master-wbs')?.addEventListener('click', () => { const ids = new Set(choices.filter(choice => choice.checked).map(choice => choice.dataset.masterWbsSelect)); if (!ids.size) { notice('삭제할 WBS 항목을 선택해 주세요.'); return; } wbsCatalog = wbsCatalog.filter(item => !ids.has(item.id)); saveWbsData(); renderAdmin('wbs-master'); notice(`${ids.size}개 WBS 항목을 삭제했습니다.`); });
   document.querySelector('#master-interview-form')?.addEventListener('submit', event => { event.preventDefault(); const form = new FormData(event.currentTarget); const module = form.get('module').trim().toUpperCase(); const level1 = form.get('level1').trim(); const level2 = form.get('level2').trim(); if (!module || !level1 || !level2) { notice('모듈, 1레벨, 2레벨을 입력해 주세요.'); return; } interviewCatalog.push({ id:`interview-${Date.now()}`, module, level1, level2, description:form.get('description').trim(), questions:form.get('questions').trim(), owner:'' }); saveInterviewData(); renderAdmin('interview-master'); notice('현업 인터뷰 템플릿을 추가했습니다.'); });
   const interviewTable = adminViewRoot.querySelector('.master-interview-table table'); if (interviewTable) bindMasterInterviewEditing(interviewTable);
+  if (view === 'projects') bindProjectAdminTable();
   if (view === 'wbs-master') addWbsToolbarFeatures();
 }
 
@@ -295,13 +345,13 @@ projectModal.addEventListener('click',event=>{ if (event.target === projectModal
 createProjectForm.addEventListener('submit',event=>{
   event.preventDefault(); const form = new FormData(createProjectForm); const startDate = form.get('startDate'); const endDate = form.get('endDate');
   if (startDate > endDate) { notice('종료 예정일은 시작일 이후로 입력해 주세요.'); return; }
-  const project = { id:`project-${Date.now()}`, name:form.get('name').trim(), type:form.get('type').trim(), startDate, endDate, state:'IN PROGRESS', active:true };
+  const project = { id:`project-${Date.now()}`, name:form.get('name').trim(), client:form.get('client').trim(), startDate, endDate, state:'IN PROGRESS', active:true };
   projects.push(project);
   projectWbs[project.id] = wbsCatalog.map(item => ({ ...item, catalogId:item.id, owner:item.owner || '미지정', plannedStart:'', plannedEnd:'', progress:'0%', status:'예정' }));
   projectInterviews[project.id] = interviewCatalog.map(cloneInterviewTemplate);
   saveWbsData();
   saveInterviewData();
-  try { localStorage.setItem('sap-project-hub-projects', JSON.stringify(projects.filter(item => item.id.startsWith('project-')))); } catch (_) { /* creation still works for this session */ }
+  saveProjects();
   renderProjects(); if (!adminWorkspace.classList.contains('is-hidden')) renderAdmin('projects'); createProjectForm.reset(); setProjectModal(false); notice(`${project.name} 프로젝트가 생성되고 WBS·현업 인터뷰 템플릿이 등록되었습니다.`);
 });
 document.querySelectorAll('.nav-parent').forEach(button=>button.addEventListener('click',()=>button.closest('.nav-group').classList.toggle('open')));
@@ -327,10 +377,34 @@ function normalizeInterviewItem(item) {
   const level1Code = String(item.level1Code || level2Code.split('.')[0] || '').trim();
   return { ...item, module:inferredInterviewModule(item), level1:level1Name, level2:legacyLevel2 || `${level2Code} ${level2Name}`.trim(), level1Code, level1Name, level2Code, level2Name, questions:item.questions || item.note || '', interviewer:item.interviewer || item.owner || '', status:item.status || '예정' };
 }
+function compareInterviewLevelCodes(left, right) {
+  const leftParts = String(left || '').trim().split('.');
+  const rightParts = String(right || '').trim().split('.');
+  const maxLength = Math.max(leftParts.length, rightParts.length);
+  for (let index = 0; index < maxLength; index += 1) {
+    const leftPart = leftParts[index]; const rightPart = rightParts[index];
+    if (leftPart === undefined) return -1;
+    if (rightPart === undefined) return 1;
+    const leftNumber = Number(leftPart); const rightNumber = Number(rightPart);
+    const comparison = Number.isFinite(leftNumber) && Number.isFinite(rightNumber) ? leftNumber - rightNumber : leftPart.localeCompare(rightPart, 'ko');
+    if (comparison !== 0) return comparison;
+  }
+  return 0;
+}
+function sortInterviewItems(items) {
+  return [...items].sort((left, right) => {
+    const level1Comparison = compareInterviewLevelCodes(left.level1Code, right.level1Code);
+    if (level1Comparison !== 0) return level1Comparison;
+    const level2Comparison = compareInterviewLevelCodes(left.level2Code, right.level2Code);
+    if (level2Comparison !== 0) return level2Comparison;
+    return String(left.level2Name || '').localeCompare(String(right.level2Name || ''), 'ko');
+  });
+}
 function cloneInterviewTemplate(item) { const template = normalizeInterviewItem(item); return { ...template, templateId:template.id, scheduledDate:'', note:template.note || '' }; }
 interviewCatalog = interviewCatalog.map(normalizeInterviewItem);
 Object.keys(projectInterviews).forEach(projectId => { if (Array.isArray(projectInterviews[projectId])) projectInterviews[projectId] = projectInterviews[projectId].map(normalizeInterviewItem); });
 const fiInterviewSeedVersionKey = 'sap-project-hub-fi-interview-seed-version';
+const standardInterviewSeedVersionKey = 'sap-project-hub-standard-interview-seed-version';
 const fiInterviewSeed = [
   { id:'fi-seed-1-1', module:'FI', level1Code:'1', level1Name:'기준정보', level2Code:'1.1', level2Name:'계정과목(CoA)', description:'회사의 거래 내역을 회계적 형태로 나타내기 위한 계정과목 Master를 관리하는 프로세스로, 계정과목 체계, 계정의 시스템 등록, 수정, 삭제 등 관리 절차를 포함함', questions:'- 현재 계정과목표 체계는?\n  (예시 계정코드 자릿수, 코드부여 규칙 등)\n- 계정과목 관리 프로세스(생성, 변경)는?\n- 계정과목 관리 주체 부서 및 담당자는 누구입니까?\n- 회계업무 처리를 위해 특이계정과목이 있나요? 있다면 어떤 경우에 사용되는지요?\n  (임시계정, 결산조정계정 등)\n- 연결계획 법인간 계정과목표가 연동되나요?' },
   { id:'fi-seed-1-2', module:'FI', level1Code:'1', level1Name:'기준정보', level2Code:'1.2', level2Name:'고객', description:'제품 및 기타자재, 용역 등을 판매하는 영업 매출 거래처 및 기타 미수거래처를 기준정보로 등록하고 관리하는 프로세스', questions:'- 관리되고 있는 고객 마스터 종류 및 체계는?\n  (사업자고객, 회계고객, 기타고객)\n- 고객 마스터 프로세스(생성, 변경)를 설명해주세요.\n- 고객 마스터 관리 주체 부서 및 담당자\n- 1회용 고객 존재 여부 및 발생빈도\n- 고객 마스터 관리 상 특이사항 여부\n- 여신한도 관리여부' },
@@ -375,6 +449,234 @@ try {
   }
 } catch (_) { /* use the in-memory FI seed when browser storage is unavailable */ }
 
+// FI 외 모듈도 프로젝트 착수 시 바로 사용할 수 있도록 As-Is 인터뷰 기준 항목을 제공합니다.
+// 코드가 같은 항목은 기존 템플릿을 유지해 사용자가 작성한 내용을 덮어쓰지 않습니다.
+const standardInterviewSeed = [
+  { id:'co-seed-1-2', module:'CO', level1Code:'1', level1Name:'기준정보', level2Code:'1.2', level2Name:'원가요소', description:'비용·수익 계정의 관리회계 분류와 원가요소 생성·변경 관리 프로세스', questions:'- 원가요소 분류와 계정과목 연계 기준은 무엇인가요?\n- 1차/2차 원가요소를 별도로 관리하나요?\n- 원가요소 생성·변경 승인 주체와 통제 기준은 무엇인가요?' },
+  { id:'co-seed-2-1', module:'CO', level1Code:'2', level1Name:'원가센터 회계', level2Code:'2.1', level2Name:'원가센터 계획 및 예산', description:'원가센터별 비용 계획·예산 편성, 배부 기준 및 실적 비교 관리 프로세스', questions:'- 예산 편성 단위와 계획 수립 주기는 어떻게 되나요?\n- 원가센터별 예산 통제 또는 초과 승인 절차가 있나요?\n- 계획 대비 실적 분석 보고서는 누가, 언제 사용하나요?' },
+  { id:'co-seed-2-2', module:'CO', level1Code:'2', level1Name:'원가센터 회계', level2Code:'2.2', level2Name:'배부 및 정산', description:'공통비를 원가센터·사업부·제품 등에 배부하고 정산하는 기준과 실행 프로세스', questions:'- 배부·분배 대상 비용과 배부 기준은 무엇인가요?\n- 배부 기준값은 어디에서 관리하며 변경 시 승인 절차가 있나요?\n- 월마감 시 배부·정산 오류를 어떻게 검증하나요?' },
+  { id:'co-seed-3-1', module:'CO', level1Code:'3', level1Name:'오더 관리', level2Code:'3.1', level2Name:'내부오더', description:'프로젝트·행사·수선 등 개별 목적의 비용을 내부오더로 집계하고 정산하는 프로세스', questions:'- 내부오더를 사용하는 업무와 생성 기준은 무엇인가요?\n- 예산 통제, 상태 관리 및 책임자는 어떻게 관리하나요?\n- 종료·정산 시 수신 오브젝트와 정산 규칙은 무엇인가요?' },
+  { id:'co-seed-4-1', module:'CO', level1Code:'4', level1Name:'수익성 분석', level2Code:'4.1', level2Name:'손익 분석', description:'고객·제품·채널·사업부 등 수익성 차원별 손익을 집계하고 분석하는 프로세스', questions:'- 손익 분석에 필요한 기준정보와 분석 차원은 무엇인가요?\n- 매출·매출원가·판관비는 어떤 기준으로 배부하나요?\n- 현행 손익 보고서의 개선 필요사항은 무엇인가요?' },
+  { id:'mm-seed-1-1', module:'MM', level1Code:'1', level1Name:'기준정보', level2Code:'1.1', level2Name:'자재 마스터', description:'자재 분류, 단위, 조달유형, 재고·회계 속성 등 자재 마스터 생성과 변경 관리 프로세스', questions:'- 자재 유형·자재그룹·코드 부여 기준은 무엇인가요?\n- 자재 마스터 생성·변경 요청과 승인 절차는 어떻게 되나요?\n- 재고관리·구매·회계에 필요한 필수 속성은 무엇인가요?' },
+  { id:'mm-seed-1-2', module:'MM', level1Code:'1', level1Name:'기준정보', level2Code:'1.2', level2Name:'구매처 및 구매정보', description:'구매처 마스터, 구매정보레코드, 공급처 평가 및 가격 조건 관리 프로세스', questions:'- 공급업체 등록·변경·평가 절차는 어떻게 되나요?\n- 구매 단가·납기·최소발주량은 어디에서 관리하나요?\n- 다중 공급처 선정과 우선순위 기준이 있나요?' },
+  { id:'mm-seed-2-1', module:'MM', level1Code:'2', level1Name:'구매', level2Code:'2.1', level2Name:'구매요청', description:'현업의 구매 필요 발생부터 구매요청 생성·승인까지의 프로세스', questions:'- 구매요청은 누가 어떤 기준으로 생성하나요?\n- 금액·품목별 승인 단계와 예산 확인 방식은 무엇인가요?\n- 긴급구매·반복구매의 예외 절차가 있나요?' },
+  { id:'mm-seed-2-2', module:'MM', level1Code:'2', level1Name:'구매', level2Code:'2.2', level2Name:'견적 및 발주', description:'견적 비교, 공급처 선정, 구매오더 발행·변경·승인 프로세스', questions:'- 견적 비교와 공급처 선정 기준은 무엇인가요?\n- 구매오더 발행·변경 시 결재 및 통제 기준은 무엇인가요?\n- 계약·단가계약·위탁구매 등 특수 구매 유형이 있나요?' },
+  { id:'mm-seed-3-1', module:'MM', level1Code:'3', level1Name:'입고 및 재고', level2Code:'3.1', level2Name:'입고 및 검수', description:'구매품 입고, 품질 검수, 반품 및 입고 전표 처리 프로세스', questions:'- 입고·검수의 수행 부서와 책임 분리는 어떻게 되나요?\n- 과납·미납·불량·반품은 어떻게 처리하나요?\n- 입고 시 품질검사 또는 검사성적서 관리가 필요한가요?' },
+  { id:'mm-seed-3-2', module:'MM', level1Code:'3', level1Name:'입고 및 재고', level2Code:'3.2', level2Name:'재고 이동 및 실사', description:'창고 간 이동, 예약출고, 재고조정 및 재고실사 프로세스', questions:'- 재고 이동 유형과 승인 기준은 무엇인가요?\n- 정기·수시 재고실사의 범위와 차이조정 절차는 어떻게 되나요?\n- 로트·시리얼·유효기간 관리가 필요한 품목이 있나요?' },
+  { id:'mm-seed-4-1', module:'MM', level1Code:'4', level1Name:'송장 검증', level2Code:'4.1', level2Name:'매입송장 처리', description:'구매오더·입고·송장 3-way match와 차이 처리, FI 지급 연계 프로세스', questions:'- 송장 등록 주체와 구매오더·입고 대사 기준은 무엇인가요?\n- 가격·수량 차이 및 미입고 송장은 어떻게 처리하나요?\n- 전자세금계산서 또는 외부 송장 시스템 연계가 있나요?' },
+  { id:'sd-seed-1-1', module:'SD', level1Code:'1', level1Name:'기준정보', level2Code:'1.1', level2Name:'고객 및 영업조직', description:'판매조직, 유통경로, 제품부문, 고객 마스터의 생성·변경과 영업영역 관리 프로세스', questions:'- 영업조직·유통경로·제품부문 구성 기준은 무엇인가요?\n- 고객 마스터 생성·변경의 책임 부서와 승인 절차는 무엇인가요?\n- 납품처·청구처·주문처를 분리해 관리하나요?' },
+  { id:'sd-seed-1-2', module:'SD', level1Code:'1', level1Name:'기준정보', level2Code:'1.2', level2Name:'가격 및 할인', description:'가격표, 할인·리베이트, 운임·세금 등 가격결정 조건 관리 프로세스', questions:'- 판매가격·할인·프로모션의 결정 기준과 유효기간은 무엇인가요?\n- 고객·품목별 예외가격 승인 절차가 있나요?\n- 가격 변경 이력과 소급 정산을 어떻게 관리하나요?' },
+  { id:'sd-seed-2-1', module:'SD', level1Code:'2', level1Name:'수주', level2Code:'2.1', level2Name:'견적 및 수주', description:'견적 작성부터 판매오더 생성, 변경, 취소 및 주문 승인까지의 프로세스', questions:'- 주문 접수 채널과 판매오더 생성 주체는 누구인가요?\n- 수주 변경·취소 및 분할납품 승인 기준은 무엇인가요?\n- 재고·납기·가격 확인은 어느 시점에 수행하나요?' },
+  { id:'sd-seed-2-2', module:'SD', level1Code:'2', level1Name:'수주', level2Code:'2.2', level2Name:'여신 관리', description:'고객 신용한도, 연체채권, 주문 보류·해제 관리 프로세스', questions:'- 신용한도 산정·변경 및 정기 검토 기준은 무엇인가요?\n- 한도 초과 주문의 보류·해제 권한은 누구에게 있나요?\n- 연체채권과 영업 주문 간 통제 방식은 무엇인가요?' },
+  { id:'sd-seed-3-1', module:'SD', level1Code:'3', level1Name:'출하', level2Code:'3.1', level2Name:'납품 및 출고', description:'납품 생성, 피킹·포장, 출고, 운송장·배송 상태 관리 프로세스', questions:'- 출고지시·피킹·포장 업무의 역할 분담은 어떻게 되나요?\n- 부분납품·납기변경·출고보류는 어떤 기준으로 처리하나요?\n- 운송사·WMS·택배 시스템 등 외부 연계가 있나요?' },
+  { id:'sd-seed-3-2', module:'SD', level1Code:'3', level1Name:'출하', level2Code:'3.2', level2Name:'청구 및 매출', description:'납품 또는 수주 기준 청구, 세금계산서 발행, 매출 전표 연계 프로세스', questions:'- 청구 기준(납품·수주·정기청구)과 청구 주기는 무엇인가요?\n- 청구 취소·정정과 매출 조정은 어떻게 처리하나요?\n- 세금계산서·FI 매출전표 연계 시 검증 절차가 있나요?' },
+  { id:'sd-seed-4-1', module:'SD', level1Code:'4', level1Name:'반품 및 클레임', level2Code:'4.1', level2Name:'반품 및 무상출고', description:'반품 접수, 품질 판정, 환불·대체출고·무상출고 처리 프로세스', questions:'- 반품·교환·무상출고의 사유 코드와 승인 기준은 무엇인가요?\n- 반품 입고 후 재고·품질·회계 처리는 어떻게 연계되나요?\n- 고객 클레임의 원인·비용을 분석하는 보고서가 있나요?' },
+  { id:'pp-seed-1-1', module:'PP', level1Code:'1', level1Name:'생산 기준정보', level2Code:'1.1', level2Name:'BOM 및 작업장', description:'BOM, 작업장, 공정, 생산버전 등 생산 기준정보의 생성·변경 관리 프로세스', questions:'- BOM·라우팅·작업장 생성과 변경 승인 절차는 무엇인가요?\n- 설계변경(ECO) 발생 시 생산 기준정보 반영 절차는 어떻게 되나요?\n- 외주공정·대체자재·대체작업장을 관리하나요?' },
+  { id:'pp-seed-2-1', module:'PP', level1Code:'2', level1Name:'계획', level2Code:'2.1', level2Name:'수요 및 MRP', description:'판매계획·수요예측, MRP 실행, 조달 제안 검토·확정 프로세스', questions:'- 수요계획의 작성 단위·주기·책임자는 누구인가요?\n- MRP 실행 주기와 재고·리드타임·안전재고 기준은 무엇인가요?\n- 계획오더를 생산오더·구매요청으로 전환하는 기준은 무엇인가요?' },
+  { id:'pp-seed-3-1', module:'PP', level1Code:'3', level1Name:'생산 실행', level2Code:'3.1', level2Name:'생산오더', description:'생산오더 생성·릴리즈, 자재불출, 작업확정, 실적·원가 집계 프로세스', questions:'- 생산오더 생성·릴리즈와 작업지시의 기준은 무엇인가요?\n- 자재불출·대체투입·스크랩은 어떻게 처리하나요?\n- 작업시간·생산수량·불량 실적은 누가 어떤 방식으로 확정하나요?' },
+  { id:'pp-seed-3-2', module:'PP', level1Code:'3', level1Name:'생산 실행', level2Code:'3.2', level2Name:'생산입고 및 정산', description:'완제품 입고, 재공품 관리, 생산오더 마감·정산 프로세스', questions:'- 생산입고 시점과 품질검사·재고 반영 기준은 무엇인가요?\n- 재공품·차이·스크랩 원가를 어떻게 관리하나요?\n- 생산오더 마감과 월별 정산 절차는 어떻게 되나요?' },
+  { id:'pp-seed-4-1', module:'PP', level1Code:'4', level1Name:'능력 및 현장관리', level2Code:'4.1', level2Name:'능력계획 및 실적분석', description:'설비·인력 능력 계획, 부하 분석, 생산성·수율 등 현장 성과 관리 프로세스', questions:'- 작업장별 설비·인력 능력은 어떻게 산정하나요?\n- 과부하 발생 시 조정·외주·잔업 의사결정 절차는 무엇인가요?\n- 생산성·수율·불량률 분석에 필요한 보고서는 무엇인가요?' }
+];
+
+try {
+  if (localStorage.getItem(standardInterviewSeedVersionKey) !== '1') {
+    const addedTemplateKeys = new Set();
+    standardInterviewSeed.forEach(seed => {
+      const key = `${seed.module}:${seed.level2Code}`;
+      if (!interviewCatalog.some(item => `${item.module}:${item.level2Code}` === key)) {
+        interviewCatalog.push(normalizeInterviewItem({ ...seed, level1:seed.level1Name, level2:`${seed.level2Code} ${seed.level2Name}` }));
+        addedTemplateKeys.add(key);
+      }
+    });
+    Object.values(projectInterviews).forEach(entries => {
+      if (!Array.isArray(entries)) return;
+      standardInterviewSeed.forEach(seed => {
+        const key = `${seed.module}:${seed.level2Code}`;
+        if (addedTemplateKeys.has(key) && !entries.some(item => `${item.module}:${item.level2Code}` === key)) entries.push(cloneInterviewTemplate(seed));
+      });
+    });
+    localStorage.setItem(standardInterviewSeedVersionKey, '1');
+    saveInterviewData();
+  }
+} catch (_) { /* use the in-memory standard seed when browser storage is unavailable */ }
+
+// 제공된 CO As-Is 업무현황 분석서 기준 템플릿입니다.
+const coInterviewSeedVersionKey = 'sap-project-hub-co-interview-seed-version';
+const coInterviewSeed = [
+  ['1','기준정보','1.1','조직구조','조직을 정의하고 변경하는 프로세스(손익센터, Cost Center)','- 조직관리 주체 및 변경 주기\n- 제조부서·제조간접부서·판관부서 구분 여부\n- 제조부서(코스트센터) 관리 여부\n- 손익센터 분류 기준\n- Profit Center별 손익정보 집계 및 조회 방식\n- 조직관리 이슈사항'],
+  ['1','기준정보','1.2','원가요소','원가요소를 생성하고 변경하는 프로세스','- 1차/2차 원가요소 구분 기준\n- 원가요소와 FI 계정(General Ledger) 연계 기준\n- 비용·수익 계정과 원가요소 관리 기준\n- 배부·정산 시 사용하는 2차 원가요소\n- G/L 비용·수익계정 및 1차 원가요소 지정\n- 관리회계계정코드 관리 주체 및 R&R\n- 재계(제비용)·일반관리비·영업외손익 계정 구분'],
+  ['2','사업계획','2.1','사업계획','사업계획을 수립하고 변경하며 시뮬레이션하는 프로세스','- 계획 종류 및 버전관리(사업계획, 수정사업계획, 월 실행계획)\n- 수립 단위(제품, 인원, 비용, 투자, 연구개발 등)\n- 사업계획 수립 주체·일정\n- 손익·매출계획 수립 방법과 이용 데이터\n- 예산배부 목적 및 관리비 배부 기준'],
+  ['2','사업계획','2.2','비용계획','부서별 비용을 계획하고 통제하는 프로세스','- 비용계획 수립 방법(주체, 배전, 배부방법)\n- 비용예산 통제 주체 및 통제 방법\n- 비용예산 대비 실적 Report 및 Drill Down 조회\n- 배부 종류와 세부 기준(비용배부)'],
+  ['2','사업계획','2.3','투자계획','투자예산을 계획하고 통제하는 프로세스','- 투자예산 수립 방법(대상, 주체, 배부방법)\n- 투자예산 관리 현황(주체, 항목 수, 세부내역 관리, 통제 여부)'],
+  ['3','표준원가','3.1','기준정보','표준원가 산출을 위한 BOM, 라우팅, 원자재를 관리하는 프로세스','- BOM 관리 및 시스템 적용 여부\n- 라우팅 표준시간 관리 및 시스템 적용 여부\n- 원자재 구매단가·수입부대비용 관리 및 시스템 적용 여부\n- 표준원가 관리방법(계산방법, 물류 Data 사용 여부, 계산주기)'],
+  ['3','표준원가','3.2','원가구성요소','원가의 구성요소를 정의하는 프로세스','- 표준원가 구성 항목과 구성비율(재료비, 노무비, 제조경비, 외주가공비)'],
+  ['3','표준원가','3.3','계획임율','계획가공비에 계획 STD를 나누어 계획임율을 계산하는 프로세스','- 각종 경비 배부방법 및 배부기준(감가상각비, 노무비, 기타경비)\n- 비용예산 vs 실적 대비 Report\n- 계획임율 관리 여부 및 처리 프로세스'],
+  ['3','표준원가','3.4','공정','공정관리 프로세스','- 공정관리 여부 및 방법\n- 표준시간 관리방법'],
+  ['4','실제원가(마감)','4.1','비용관리','결산을 위해 인건비 및 경비를 마감하는 프로세스','- 인건비마감\n- 경비마감'],
+  ['4','실제원가(마감)','4.2','실제임율계산','실제가공비를 통해 실제임율을 계산하는 프로세스','- 공통비용 배부 프로세스\n- 제조간접비 배부 프로세스\n- 실제 임율 계산 처리 프로세스'],
+  ['4','실제원가(마감)','4.3','차이계산 및 정산','제품별 실제원가를 계산하는 프로세스','- 원가 결산시점 및 소요일정\n- 제조원가 계산단위(제품별, 공정별, 생산오더별)\n- 원가 차이 관리(재료비, 노무비, 제조경비 차이 계산·분석)\n- 재공품 차이 관리'],
+  ['4','실제원가(마감)','4.4','수불부','실제원가에 기반한 수불부를 계산하는 프로세스','- 원자재·상품·제품·반제품 평가방법\n- 제품 수불부 관리(관리 단위, 주체, 금액/수량)\n- 원자재·반제품 매출 처리'],
+  ['4','실제원가(마감)','4.5','자재원장결산','제품별 가격차이를 매출원가 및 재고자산에 안분하는 프로세스','- 매출원가 계산 방법(일반 원가계정 외 특이사항)\n- 가격차이 재고자산 및 매출원가 안분 방법\n- 기타 안분 처리 여부'],
+  ['4','실제원가(마감)','4.6','실적집계','원가를 계산하는 프로세스','- 외주가공비(무상사급, 유상사급) 처리 여부 및 제품원가 적용 방법'],
+  ['5','수익성분석','5.1','손익레포트','손익레포트의 종류 및 구성항목을 정의하는 프로세스','- 기존 손익 분석 종류·항목 및 Project별 손익 집계 방법\n- 수익성 분석 항목(PA report 구성항목)\n- 손익 분석 보고 관련 Report 종류'],
+  ['5','수익성분석','5.2','매출','매출종류 및 처리 방법','- 매출 종류(제품매출, 상품매출, 원자재매출, 기타매출 등)\n- 연구개발테스트 매출 여부 및 원가처리 프로세스'],
+  ['5','수익성분석','5.3','특성/값필드','수익을 분석하는 특성 및 값필드를 정의하고, 그에 따라 제품·고객·조직으로 분류하는 프로세스','- 수익성 분석 단위(제품, 고객, 사업부, 시장 등)\n- 값필드(매출원가를 평가하기 위한 원가구성 요소) 지정\n- 제품(군) 종류'],
+  ['5','수익성분석','5.4','판관비','판관비를 특성치별로 배부하는 프로세스','- 판관비 배부 프로세스'],
+  ['6','프로젝트 관리(PS/IO)','6.1','기준정보','프로젝트 분류 기준','- 프로젝트 Code 분류 기준'],
+  ['6','프로젝트 관리(PS/IO)','6.2','프로젝트 계획','프로젝트 예산/계획 수립','- 프로젝트 계획: Overall 예산, 계정별 계획'],
+  ['6','프로젝트 관리(PS/IO)','6.3','프로젝트 집계','프로젝트별 관리 항목','- 개발 프로젝트 관리, 프로젝트 재고, 프로젝트 손익\n- Cost Center 비용(인건비) 배부 방법'],
+  ['6','프로젝트 관리(PS/IO)','6.4','프로젝트 정산','프로젝트로 발생된 비용을 정산하는 프로세스','- 프로젝트 비용 정산 방법: 자산화, Cost Center, PA Segment'],
+  ['7','기타사항','7.1','기타사항','기타 중요사항 및 재경관련 조직도·인원·업무분장','- 기타 관리회계업무의 필요한 업무에 대한 간략한 설명\n- 재경센터(관리회계파트)의 인원 및 각 업무분장을 대략 설명']
+].map(([level1Code, level1Name, level2Code, level2Name, description, questions]) => ({ id:`co-seed-${level2Code.replace('.', '-')}`, module:'CO', level1Code, level1Name, level2Code, level2Name, description, questions }));
+
+try {
+  if (localStorage.getItem(coInterviewSeedVersionKey) !== '1') {
+    const applyCoSeed = entries => coInterviewSeed.forEach(seed => {
+      const item = entries.find(entry => entry.module === 'CO' && entry.level2Code === seed.level2Code);
+      const normalized = normalizeInterviewItem({ ...seed, level1:seed.level1Name, level2:`${seed.level2Code} ${seed.level2Name}` });
+      if (item) Object.assign(item, normalized, { id:item.id, interviewer:item.interviewer, status:item.status });
+      else entries.push(normalized);
+    });
+    applyCoSeed(interviewCatalog);
+    Object.values(projectInterviews).forEach(entries => { if (Array.isArray(entries)) applyCoSeed(entries); });
+    localStorage.setItem(coInterviewSeedVersionKey, '1');
+    saveInterviewData();
+  }
+} catch (_) { /* use the in-memory CO seed when browser storage is unavailable */ }
+
+// 제공된 MM As-Is 업무현황 분석서 기준 템플릿입니다.
+const mmInterviewSeedVersionKey = 'sap-project-hub-mm-interview-seed-version';
+const mmInterviewSeed = [
+  ['0','일반현황','0.1','구매 일반 현황','구매업무 일반 현황','- 현재 기준 및 구매담당자 구분 확인\n- 구매 부서 관리 KPI(월/분기/년 정기보고 양식, 업무개선을 위한 성과측정 체계)'],
+  ['0','일반현황','0.2','자재 일반 현황','자재관리 일반 현황','- 자재관리 조직 구성 및 역할(조직도), 자재팀별 담당 업무\n- 자재 관련 운영 창고 현황·목적 및 자재 유형별 보관관리 현황\n- 현장·외부·보세창고 운영 여부'],
+  ['1','기준정보관리','1.1','자재 마스터 관리','정확한 기준정보 제공을 위한 자재마스터 등록 및 유지관리 프로세스','- 자재 마스터 신규 등록 주체·기준 및 코드 결정/부서데이터 관리 R&R\n- 자재유형·코드체계·자재그룹 기준(생산/유지/완제품/저장품/상비/MRO 등)\n- 동일자재 이원화 관리 여부와 대체품·코드관리 방식'],
+  ['1','기준정보관리','1.2','구매 기준정보 관리','공급업체·구매단가 등 구매 활용을 위한 기준정보 관리 프로세스','- 사용 중인 구매 기준정보 종류와 정확도 평가·사용 여부\n- 거래처 구분(내수, 로컬수입, 수입), 복수거래처·발주비율 운영 기준\n- 공급업체 신규등록·정보변경·거래중지 절차 및 승인통제\n- 구매 단가 확정·갱신·시스템 반영 절차와 담당 부서\n- 공급업체·자재 단가 관리 기준, 선/후확정 여부\n- 공급업체 평가 관리 여부·평가기준·양식'],
+  ['2','구매관리','2.1','구매 계획 관리','판매·생산 계획기반으로 구매계획을 수립하는 프로세스','- 구매계획 수립 여부·기준·주기·절차\n- 영업/생산/구매 연계 정보 활용 현황\n- 구매/생산 자재 유무, 확정절차·기준 및 공급업체와 공유 방법\n- 구매계획 정확도, 내수·장납기·자재부족 대응방안\n- 자재 소요 계획(MRP) 운영 여부, 결과 정확도·활용 여부'],
+  ['2','구매관리','2.2','구매요청 및 발주 관리','구매요청 접수·확정 및 발주 프로세스','- 구매요청자재 유형 및 접수/확정 절차(외주·소모품·자산·위탁 등)\n- MRP 활용, 결재(승인) 절차, 공급업체와 구매요청·계획 공유 방법\n- 종료된 구매요청 관리와 구매요청 관련 사용 Report'],
+  ['2','구매관리','2.3','견적, 가격결정, 계약 관리','구매요청 확정에 대한 업체 견적 요청·견적 확정 및 계약 관리 프로세스','- 신규업체/기거래업체 처리 프로세스·주기·담당자와 사용 시스템\n- 공급업체 계약 관리 여부 및 계약 유형\n- 기간단가계약, 수량/금액 계약 사용 여부'],
+  ['2','구매관리','2.4','구매오더','구매오더 발행 프로세스','- 구매발주자재 유형 및 접수/확정 절차(자재·외주·소모품·자산·위탁)\n- MRP 활용, 결재(승인), 공급업체 통보(발주서)·전달 방법\n- 긴급발주 필요상황·빈도·처리절차, 안전재고·MOQ·MPQ 관리\n- 입고 전·납기 경과 오더 및 종결오더 미납수량 관리\n- 구매팀 외 구매오더 직접발행 여부\n- 구매오더 관련 사용 Report'],
+  ['2','구매관리','2.5','외주관리','임가공 업체에 무상 사급 자재 공급 및 가공비 정산 프로세스','- 외주 임가공 처리 대상 품목·형태(유/무상사급)·월중 빈도\n- 사급원자재 요청·공급 절차 및 재고관리 방안\n- 사급원자재/사급제품의 직납처리·사용 여부\n- BOM 정확성, 하위자재 추가투입 처리, 사급원자재/업체투입자재 원가구분\n- 외주 임가공 업체 관리, 평가기준 및 월중 가공비 인상요청 여부\n- 외주 가공비 정산 시 일반 구매와의 차이'],
+  ['2','구매관리','2.6','수입관리','구매 외자 수입 관리를 위한 프로세스','- 수입 문서관리 주관부서 및 인원\n- 수입 거래 유형(중계무역, 지급조건, 거래조건, 보세창고 관리)\n- ETA·운송증거래 등 수입 진행관리 방법\n- EDI 처리 자료·종류, 관세 환급 절차, 매입 채무 확정 절차\n- 수입부대비용(해외운송비·관세·내륙운송비·창고관리비) 발생 및 재고금액 반영 방식'],
+  ['2','구매관리','2.7','마감 관리','구매 업무 마감 관리 프로세스','- 공급업체와 구매 마감 절차·일정 및 국내/해외법인 차이\n- 세금계산서 등 회계처리 증빙·처리 절차·담당자\n- 입고 정보 활용, 월말 결산 시 미청구 매입채무·미착 관리\n- 세금계산서 자동입력(ERS) 사용 여부\n- 구매마감 후 필수 보고양식'],
+  ['3','재고관리','3.1','자재 입고 관리','구매오더에 대한 입고 및 기타 입고처리 프로세스','- 자재 입고 유형·유형별 처리 절차(내수/수입 구분, 창고내 입고)\n- 입고 후처리(품질검사, 반품) 여부와 참조정보 활용\n- 일/월 마감 업무 절차 및 입출고 관리대장·바코드라벨·PDA 사용 여부\n- 재고실사 수량불일치, VMI 재고, 부외재고(폐기품) 관리 경험'],
+  ['3','재고관리','3.2','자재 출고 관리','생산 불출 및 기타 타계정 불출 관리 프로세스','- 생산 자재 불출 유형·처리절차 및 자재 출고 시 시스템 반영 현황\n- 불출요청서·담당자 등 참조정보 활용\n- 미출자재·타계정 출고·외주 사급자재 불출 처리\n- 출고 시 증빙(판매출고, 창고간 이동 등)과 불출 시 손실률 감안 여부'],
+  ['3','재고관리','3.3','자재 이전 관리','재고 이동 및 재고 상태 변경 관리 프로세스','- 자재 이전 유형·유형별 처리 절차(창고간 이동, 불용재고, 정기/긴급요청 등)\n- 플랜트간 이전 여부 확인'],
+  ['3','재고관리','3.4','재고 실사 관리','장부와 실물 재고 실사 및 정산 프로세스','- 재고 실사 대상·주기·방법·절차·담당부서 및 담당자\n- 실사태그·실사확인문서 등 사용양식\n- 실사 차이 반영 기준 및 절차'],
+  ['3','재고관리','3.5','자재 마감 관리','자재 마감 관리 프로세스','- 불량/불용 자재 관리(원자재불량·작업불량, RMA 절차)\n- 자재 폐기 기준·절차 및 자재 Aging 기준\n- 현재 관리 중인 자재 관련 지표(KPI)와 Report'],
+  ['4','기타','4.1','기타','기타','- 현재 활용 중인 SRM 관련 시스템 기능·구성·활용도(원자재관리, MRO, 워크벤더, 라벨발행, PDA 등)\n- 현재 활용 중인 MES 관련 시스템 기능·구성·활용\n- 기타 현 문제점 및 향후 시스템 개선 요구사항']
+].map(([level1Code, level1Name, level2Code, level2Name, description, questions]) => ({ id:`mm-seed-${level2Code.replace('.', '-')}`, module:'MM', level1Code, level1Name, level2Code, level2Name, description, questions }));
+
+try {
+  if (localStorage.getItem(mmInterviewSeedVersionKey) !== '1') {
+    const applyMmSeed = entries => mmInterviewSeed.forEach(seed => {
+      const item = entries.find(entry => entry.module === 'MM' && entry.level2Code === seed.level2Code);
+      const normalized = normalizeInterviewItem({ ...seed, level1:seed.level1Name, level2:`${seed.level2Code} ${seed.level2Name}` });
+      if (item) Object.assign(item, normalized, { id:item.id, interviewer:item.interviewer, status:item.status });
+      else entries.push(normalized);
+    });
+    applyMmSeed(interviewCatalog);
+    Object.values(projectInterviews).forEach(entries => { if (Array.isArray(entries)) applyMmSeed(entries); });
+    localStorage.setItem(mmInterviewSeedVersionKey, '1');
+    saveInterviewData();
+  }
+} catch (_) { /* use the in-memory MM seed when browser storage is unavailable */ }
+
+// 제공된 PP As-Is 업무현황 분석서 기준 템플릿입니다.
+const ppInterviewSeedVersionKey = 'sap-project-hub-pp-interview-seed-version';
+const ppInterviewSeed = [
+  ['1','생산 일반','1.1','생산 일반 관리 프로세스','[생산]공장 구성 및 생산관리 조직 구성·역할, 생산 업무 절차에 대한 개요','- Plant의 주요 생산품목 구분 및 동일 품목의 다중 Plant 생산 여부\n- Plant별 생산계획·작업지시 담당 부서와 인원\n- 생산 전략과제·중점관리 항목 및 Performance 핵심성과측정지표\n- 공정별 워킹데이, 실적·설비가동시간·노무작업시간 집계 방식\n- MES 존재 여부와 시스템 연동, 현재 사용 생산시스템의 업무범위·사용인원·사용IT·부문 연계'],
+  ['2','기준정보관리','2.1','자재마스터(Material Master) 관리 프로세스','[생산]연구소에서 전달 받은 사양을 기준으로 자재코드 채번, BOM 파생 등 연구개발 프로세스 단계별 절차와 업무 영역 정의','- 국내/해외 법인 간 자재코드 채번 체계의 글로벌 통일 여부\n- 자재 유형·제품군별 코드 채번관리 및 표준화 여부\n- 자재정보 생성·변경 절차와 주체, 코드 체계의 의미·관리 항목\n- 자재 내역 다국어 관리 필요 여부 및 품명 등록방식\n- 생산·구매·품목단종 등 자재 상태 관리, 자재 그룹·분류기준\n- 코드 파생기준의 시스템 등록 여부와 플랜트간 코드/부서간 품명 일치 여부'],
+  ['2','기준정보관리','2.2','BOM 관리','[생산]연구소에서 확정된 사양을 통하여 양산 BOM을 생성하고 관리하는 프로세스','- BOM 생성·관리 시스템 및 E-BOM/M-BOM 등록 구분\n- BOM 확정 프로세스와 생산소요량·자재소요계획·원가계산 활용\n- 환산단위 관리와 제품 판매단위·원자재 구매/재고단위 차이\n- 국내 연구소 확정 BOM의 해외법인 적용 및 다중 Plant 생산 시 적용기준\n- BOM 정확도, 양산 전후 변경, 주요제품 BOM Level 기준\n- 대체자재·부산물·연산품 적용 여부와 구성품 불량/조립불량 반영\n- 구성자재의 기본단위와 출고단위 차이'],
+  ['2','기준정보관리','2.3','설계변경(ECN) 관리(BOM/Routing)','[연구소]자재 개정레벨, BOM 변경관리를 위한 설계변경 관리 및 통보·적용일자 결정 프로세스','- 설계변경 발생 원인, 변경 확정·생산/구매 반영 절차\n- 본사(연구소) 변경의 해외법인 동시반영 소요기간 및 현지적용 프로세스\n- 설계변경 이력관리 수행 여부·방법\n- 변경프로세스에 따른 양산 BOM 변경·이력관리 방식'],
+  ['2','기준정보관리','2.4','작업장(Work Center) 관리','[생산]작업장별 원가요소 할당, 생산능력, 일정수립을 위한 데이터 관리 프로세스','- Plant별 작업장 구분 정의 및 병목공정 작업장 구분\n- 실적처리할 때 관리되는 액티비티와 작업장별·작업지시별 생산실적 관리 여부\n- 작업장별 생산능력 기준(수량, 기계시간, 노무시간)과 계획 대비 실적 관리\n- Shift별 근무시간·교대시간, 공수(기계/노무시간) 데이터 관리'],
+  ['2','기준정보관리','2.5','공정(Routing) 관리','[생산]제품별 제조 공정순서, 표준작업시간 및 공정별 자재 관리 프로세스','- Plant별 생산라인·공정 구성 및 생산품목\n- 공정별 실적시간 측정·관리 가능 여부\n- 조립품 기준 작업실적·재공(WIP) 파악 가능 여부\n- 공정별 사용 구성부품 구분 관리, Routing 상의 표준값 관리\n- 외주 업체 공정 관리 및 사내/사외 외주 구분\n- 제품별 생산리드타임과 시간지표 관리, 대체공정·병행공정 존재 여부'],
+  ['2','기준정보관리','2.6','생산버전(Production version) 관리','공정(Routing)과 BOM 연결을 통한 공정별 사용자재 지정','- 단일 Plant에서 조립품을 단일 공정 생산하는지 및 공정별 사용구성품 동일 여부\n- 생산라인별 사용자재 재고위치 시스템 구분 및 수불/실사 가능 여부'],
+  ['2','기준정보관리','2.7','생산 추가정보','생산계획 및 운영을 위해 별도 관리하는 추가 기준정보','- 자재마스터·BOM·작업장·공정·생산버전 외 생산계획·운영을 위한 추가 기준정보(일별 가동계획 등) 존재 여부'],
+  ['3','중장기 계획 관리','3.1','수요관리(Demand Management) 등록','[생산]판매 계획을 기초로 생산 계획 대상 데이터 변경·확정 프로세스(년/월/주)','- 생산계획 수립주기·방법과 영업부서 관계\n- 주요 생산 전략(MTO/MTS), 수주 생산/재고 생산의 제품군 구분\n- 제품 Total Lead Time과 고객 수주 확정시간, 현재 생산전략의 적절성\n- 재고수준 유지가 필요한 제품 및 고객수요 대응 재고 비축 레벨\n- 계획 소재의 부서·고객별 구분관리와 동일제품 다고객 판매 시 재고할당 기준'],
+  ['3','중장기 계획 관리','3.2','중장기계획(LTP) 시뮬레이션','[생산]3개월 중장기 가상 계획 수립을 위한 계획 시나리오 생성과 장납기 자재 수급 업무 프로세스','- 중장기 생산계획 주기(1년/월간/3개월/주간 등)와 활용 목적'],
+  ['4','운영 계획 관리','4.1','실행계획(MPS) 확정','주간·일간 생산 운영계획의 확정','- 중장기계획과 운영계획의 연관 관계\n- 운영계획 수립·확정 구간(12주계획, 2주확정 등)과 변경 주기\n- 생산계획 수립·반영 정보(생산능력, 고객납기별 수량 등)와 담당자\n- 영업·마케팅 수요예측 조정 여부 및 생산계획 변동사항 반영 방법'],
+  ['4','운영 계획 관리','4.2','자재소요량계획(MRP) 실행','[생산]운영계획 확정에 따른 운영 자재소요량 계산과 현재고·성오더·구매발주 현황 분석 프로세스','- MRP 수행 또는 자재 소요량 계산 방법(기준정보 포함)\n- MRP 수행 주기 및 담당자\n- MRP 실행시간'],
+  ['5','생산실행관리','5.1','생산오더 관리','[생산]MRP를 근거로 현장의 작업지시를 위한 생산오더 발행과 생산오더별 자재 불출 관리','- 생산품목 Lot관리 수행 여부와 기준·방법\n- 계획된 수량의 현장 작업지시 전환/확정 절차와 방법(작업지시서, 생산계획서 등)\n- 작업지시 유형(완제품, 반제품, 일반/긴급/샘플 등)\n- 공장 간·공정 간 작업지시 프로세스와 정보 공유\n- 생산실행 중 작업지시 변경 및 생산현장 보고·보정\n- 소요자재 불출기준·출고 프로세스, 외주생산 품목/공정 및 자재 불출·재고관리\n- 외주 임가공 실적 집계·담당부서, 예외 입가공(Capa 등) 처리'],
+  ['5','생산실행관리','5.2','생산실적 관리','[생산]오더별·공정별 양품 생산수량, 투입공수 입력을 통한 실적 처리 및 제품 생산입고·(반)제품 감가 처리 절차','- 작업오더 기준 생산실적 정보 항목(생산일자, Shift, 양품/불량수량, 생산설비, 작업시간, 노무시간)\n- 작업진행정보 파악 방법·관련데이터\n- 생산실적 집계 주기·방법(실시간, 시간단위, Shift, 일단위) 및 MES 연동 여부\n- 생산입고 기준(제조완성, 제품창고 입고, 품질검사 완료 등)\n- 오더 기준 구성부품 사용실적·생산된 제품 재공부품·재조업체 LOT 관리\n- 생산 투입 자재 자동출고 사용 여부'],
+  ['5','생산실행관리','5.3','원자재 불량 작업 불량 관리','[생산]생산 진행 중 발생한 원자재 불량·작업 불량 관리 업무 프로세스 및 재고 처리 기준','- 생산 작업 중 발생한 작업불량 처리 프로세스\n- 생산에서 발견된 원자재 불량 처리 프로세스'],
+  ['5','생산실행관리','5.4','재작업처리','[생산]생산 진행 중 또는 완료 후 발생한 재작업 분야 처리 프로세스 및 재작업 구분 기준','- 재작업오더 사용 여부\n- 재작업 유형과 처리 시점·방식(공정작업지시 실적 등록, 잔여재고 재작업지시 등)\n- 재작업 비용·실적집계를 별도 관리하는지'],
+  ['5','생산실행관리','5.5','연산품 또는 부산물 관리','[생산]생산에 따른 부산물에 대한 관리 프로세스','- 생산 활동에 따른 연산품 또는 부산물 존재 여부 및 유형\n- 연산품 또는 부산물 관리 프로세스'],
+  ['6','생산 마감관리','6.1','생산마감 관리','생산 마감을 통한 제조실적·재공 정보 일치화','- 마감대상 작업오더와 작업중(WIP) 상태 오더의 실사·관리 방식\n- 재공(WIP) 관리 시 공정별 작업진행 수량 실사·보정 방법\n- 제조현장과 자재재고 실사 시기·시간\n- 자재재고 실사 차이에 따른 처리방법·절차\n- 생산마감 완료 시점'],
+  ['7','생산 관리지표','7.1','생산 현황 파악 및 분석 결과','[생산]작업 현장의 계획 대비 실적·가동률 등 생산성 지표 관리','- 생산성 향상을 위한 주요 관리지표와 중장기 목표 달성 핵심지표\n- 생산계획 대비 실적 관리 여부\n- 제조 현장에서 시스템으로 관리되는 주요 출력물 및 생산 양식']
+].map(([level1Code, level1Name, level2Code, level2Name, description, questions]) => ({ id:`pp-seed-${level2Code.replace('.', '-')}`, module:'PP', level1Code, level1Name, level2Code, level2Name, description, questions }));
+
+try {
+  if (localStorage.getItem(ppInterviewSeedVersionKey) !== '1') {
+    const applyPpSeed = entries => ppInterviewSeed.forEach(seed => {
+      const item = entries.find(entry => entry.module === 'PP' && entry.level2Code === seed.level2Code);
+      const normalized = normalizeInterviewItem({ ...seed, level1:seed.level1Name, level2:`${seed.level2Code} ${seed.level2Name}` });
+      if (item) Object.assign(item, normalized, { id:item.id, interviewer:item.interviewer, status:item.status });
+      else entries.push(normalized);
+    });
+    applyPpSeed(interviewCatalog);
+    Object.values(projectInterviews).forEach(entries => { if (Array.isArray(entries)) applyPpSeed(entries); });
+    localStorage.setItem(ppInterviewSeedVersionKey, '1');
+    saveInterviewData();
+  }
+} catch (_) { /* use the in-memory PP seed when browser storage is unavailable */ }
+
+// 제공된 SD As-Is 업무현황 분석서 기준 템플릿입니다.
+const sdInterviewSeedVersionKey = 'sap-project-hub-sd-interview-seed-version';
+const sdInterviewSeed = [
+  ['1','기준정보','1.1','영업일반','영업조직·역할과 매출 및 손익 관리 기준','- 영업조직 및 역할, 매출·실적 집계 R&R 기준\n- 고객사별 업체코드(Vendor Code)의 법인·공장별 관리 방식\n- 차종(Car Line)/프로젝트(Program) 단위 매출·물량·손익 관리 여부\n- SOP(양산개시)~EOP(양산종료)~A/S 전환 정보 관리 방식'],
+  ['1','기준정보','1.2','자재마스터','제품/상품 정보에 대한 자재코드·자재속성 등 자재정보 생성·변경·관리','- 자재유형·제품군별 코드관리와 표준화 여부\n- 자재정보 생성/변경 절차·주체 및 코드체계 구성\n- 영업 판매 재고품의 제품/상품/반제품/원자재/서비스 코드·금액\n- 판매분석·프로세스용 주요 필드 및 추가 관리 자재정보\n- 판매이외 자재정보 생성·관리, 매출계정 구분 체계\n- 자재상태(개발진행·판매단종·A/S) 및 유통경로 관리'],
+  ['1','기준정보','1.3','고객마스터','고객 기본정보·영업정보·출하정보·회계정보 등록 및 관리','- 고객정보 생성 절차와 고객마스터 코드 체계·부여 체계\n- 한 고객의 다수 납품처(배송처) 관리 여부\n- 전체 고객 수·주요고객(내수/수출/유상사급)과 고객그룹·판매지역 관리\n- 고객정보 주요 필드·용도와 추가 관리 필요 정보'],
+  ['1','기준정보','1.4','판매단가','가격정책에 따라 제품/상품·용역 판매단가를 Master Data화하여 관리','- 판매단가 확정절차·등록관리 및 판매단가 관리유형\n- 수량 조건·특정 조건별 가격 할인(할증) 정책 적용 여부\n- 수량단가(Q.P.) 산출 공식·판매문서 적용 방식\n- 판매단가 이력관리 여부'],
+  ['1','기준정보','1.5','고객자재','고객 자재와 당사 자재코드를 등록·연계하여 고객주문과 관리','- 고객자재 코드와 당사 자재코드의 연결·관리 방법\n- 고객 품번(Customer P/N)과 당사 품번 매핑 관계(1:N 등)\n- 고객자재 정보 관리항목·용도'],
+  ['1','기준정보','1.6','여신관리','거래처 여신정보를 기준정보로 관리하는 프로세스','- 완성차 등 대상 고객의 여신관리 제외 기준과 승인권한\n- 고객 여신정책 기준·여신항목(신용, 담보, 추가여신 등)\n- 주문등록 시 여신한도 초과 시 처리 프로세스'],
+  ['2','계획관리','2.1','연간판매계획','익년도 월별 연간판매계획 수립을 통한 연간 사업계획·생산계획 정보 전달','- 연간판매계획 수립시기·진행절차 및 수립항목(조직, 고객, 자재, 수량, 금액)\n- 신제품 판매계획 수립, 확정계획 전달 부서·방법\n- 판매계획 대비 실적·차이 분석 후 업무처리\n- 연간 수정계획 수립절차·시기'],
+  ['2','계획관리','2.2','월간판매계획','월별 차월+3월 계획 수립을 통한 월간생산계획·중장납기 자재계획 정보 전달','- 월판매계획 수립시기·진행절차·수립항목\n- 확정계획 전달 부서·방법 및 실적/차이 분석\n- 신제품 판매계획 수립 여부'],
+  ['2','계획관리','2.3','주간판매계획','매주 차+13주 주간계획 수립을 통한 주간생산계획 정보 전달','- 주간판매계획 수립시기·진행절차·수립항목\n- 확정계획 전달, 실적·차이 분석 후 업무처리\n- 신제품 판매계획 수립 여부'],
+  ['2','계획관리','2.4','일별출하계획','일별 출하 필요수량 관리','- 일별출하계획 수립시기·진행절차\n- 고객 납입지시(확정구간) 기준 자동생성 여부 및 계획 대비 실제 납입지시 변동 시 반영 주기\n- 고객 Forecast 물량과 당사 판매계획의 관계, 조정·승인 절차'],
+  ['3','주문관리','3.1','견적주문','고객 견적서 등록 관리','- 견적서 발송 절차와 견적서 관리항목(수량, 유효기간, 견적번호 등)'],
+  ['3','주문관리','3.2','일반주문','일반 및 수출 주문 등록 관리','- 고객 주문 접수 절차(이메일 또는 전화)와 시스템 I/F 주문 접수 절차\n- 주문 시 가용성 점검 범위(재고, 생산오더, 생산계획, 구매오더, 구매요청)\n- 주문 생성 시 판매단가 등록·수정, 판매자재와 A/S부상자재 동시주문 여부\n- CS Part 주문관리, 주문 잔량 처리, 고객 주문 취소 처리'],
+  ['3','주문관리','3.3','반품주문','고객반품 주문 등록 관리','- 반품유형 및 반품이후 후속처리(고객불량, 출고불량, 운송중파손, 오투출고, 과납출고)\n- 반품입고 후 양품 대체출고·불량폐기 후 양품 출고 처리'],
+  ['3','주문관리','3.4','위탁주문','위탁보충 및 위탁출고 관리','- 내수고객·수출고객 위탁판매 여부\n- 특정고객 위탁보충 후 다수고객 위탁출고 및 외상매출금 관리 대상'],
+  ['3','주문관리','3.5','무상주문','고객 샘플 및 무상 주문 관리','- 고객에게 샘플·무상(기증) 제공되는 제품/상품 현황 및 회계계정'],
+  ['3','주문관리','3.6','유상사급판매','유상사급판매 주문 등록 관리','- 유상사급판매 처리 여부 및 고객 현황'],
+  ['3','주문관리','3.7','고객서비스','고객 서비스 관리','- A/S용 판매와 A/S무상 출고 업무절차 및 회계계정(제품, 상품, 반제품, 원자재, 용역 등)'],
+  ['3','주문관리','3.8','관계사 주문','관계사 주문 관리','- 관계사 간 주문 관리 여부·절차\n- 관계사간 구매단가/판매단가 관리 절차\n- 구매잔량 및 주문 잔량 관리'],
+  ['3','주문관리','3.9','JIS/JIT 서열납품','서열(JIS/SPS) 납품 관리','- 서열 납품 대상 고객·품목, 서열지 수신 주기·순서 관리·검증 방법'],
+  ['4','출하관리','4.1','납품관리','납품문서를 생성하여 출하를 요청하는 프로세스','- 제품관리 부서 출하요청 절차와 서류(출고/납품)'],
+  ['4','출하관리','4.2','출고관리','납품문서를 기준으로 출하 처리하는 프로세스(Plant Issue 포함)','- 출고 시 제품/상품 일련번호 관리 및 출고 서류\n- 수출납품 공장반출 출고 처리 여부(재고이동/재고출고)\n- MES-ERP 출고실적 데이터 연동 여부(재고출고)\n- 수출 인코텀즈(EXW, D조건)별 출하관리'],
+  ['4','출하관리','4.3','운반비 관리','출하정보를 참조하여 운반비를 등록·관리하고 전표 처리','- 국내 운반비 정산(일/월말) 방법 및 운송업체 건수\n- 운반비 내역 관리 방법'],
+  ['4','출하관리','4.4','재고관리','제품/상품 입출고 정보 관리','- 고객사 공장/물류창고(위탁·VMI) 및 3PL 물류창고 재고 실시간 파악·관리\n- 재고현황 파악에 활용하는 정보(창고 재고, 선적기 재고, 고객위탁 재고 등)'],
+  ['5','대금청구','5.1','대금청구문서','출하정보를 참조하여 대금청구문서를 처리하는 프로세스','- 대금청구문서 생성 시기·변경정보(제품/상품 출고 후 즉시, 일/주마감 등)\n- 세금계산서 발행·전송 주기(일/월발행)\n- 고객이 계산서 역발행으로 대금을 확정하는 경우의 매출 인식 처리\n- 고객 검수확정(입고확정)·수량차이 절차 및 매출 인식 기준(출하/도착/검수)'],
+  ['5','대금청구','5.2','가격조정관리','수불 변동 없이 영업문서를 통해 매출금액을 조정하는 프로세스','- 매출 확정 이후 가격 조정(증감/차감) 처리 방법\n- 단가소급 발생 빈도·정산 방법, 회계연도 이월 처리'],
+  ['5','대금청구','5.3','커미션 관리','커미션/로열티 관리','- 커미션 지급 산출 로직·회계처리 절차\n- 대상고객 및 지급방법'],
+  ['5','대금청구','5.4','매출마감관리','매출처리 누락·오류 확인 및 매출금액 확정 관리','- 미청구 출하건·미출하 청구건 등 이상건 마감 전 점검절차·리포트\n- 고객 마감주기와 당사 마감주기 불일치 시 차이 조정\n- 월 매출 마감 확정절차·마감일자 및 매출 마감자료'],
+  ['6','수출관리','6.1','수출공통','수출 공통 관리','- 수출인도조건과 수금조건·거래통화\n- 수출 거래 건수(주/월)\n- 해외 현지 창고 경유 납품 시 재고 소유권·매출 인식 시점'],
+  ['6','수출관리','6.2','T/T or L/C','T/T, L/C, Local L/C, 구매확인서 등록 관리','- 수출 거래 방법으로 L/C, Local L/C, 구매확인서 사용 여부'],
+  ['6','수출관리','6.3','Proforma Invoice','Proforma Invoice 등록 관리','- Proforma Invoice 관리 여부와 대상 고객·용도'],
+  ['6','수출관리','6.4','선적서류','선적서류 등록 관리','- 선적서류 관리항목·종류(Invoice, Packing List, Shipping Request)'],
+  ['6','수출관리','6.5','통관','통관 정보 등록 관리','- 통관 정보 관리항목 및 관리 방법'],
+  ['6','수출관리','6.6','B/L','B/L 정보 등록 관리','- B/L 정보 관리항목 및 관리 방법'],
+  ['6','수출관리','6.7','수출부대비용','수출업무에서 발생된 비용 관리 프로세스','- 수출 비용항목, 수출비용처리·수출정보 연계 여부, 수익성 분석 방식'],
+  ['7','공통','7.1','시스템·인터페이스','영업출하 업무의 시스템·인터페이스 관리','- ERP 외 사용하는 개별 시스템·엑셀 도구 여부\n- 고객 포털(VAATZ 등) 수기 조회/다운로드 후 사내 시스템 재입력 업무 및 소요시간'],
+  ['7','공통','7.2','조직·역할','영업·영업지원·물류·품질 조직의 역할 관리','- 영업·영업지원·물류·품질 간 R&R 경계(납입지시, 출하지시, 클레임 대응, 단가 정산, 수관 부서)'],
+  ['7','공통','7.3','법인 간 표준화','국내외 법인 간 영업출하 프로세스 표준화','- 국내 4개 법인·사업장과 해외 6개 법인 간 영업출하 프로세스 차이가 가장 큰 영역']
+].map(([level1Code, level1Name, level2Code, level2Name, description, questions]) => ({ id:`sd-seed-${level2Code.replace('.', '-')}`, module:'SD', level1Code, level1Name, level2Code, level2Name, description, questions }));
+
+try {
+  if (localStorage.getItem(sdInterviewSeedVersionKey) !== '1') {
+    const applySdSeed = entries => sdInterviewSeed.forEach(seed => {
+      const item = entries.find(entry => entry.module === 'SD' && entry.level2Code === seed.level2Code);
+      const normalized = normalizeInterviewItem({ ...seed, level1:seed.level1Name, level2:`${seed.level2Code} ${seed.level2Name}` });
+      if (item) Object.assign(item, normalized, { id:item.id, interviewer:item.interviewer, status:item.status });
+      else entries.push(normalized);
+    });
+    applySdSeed(interviewCatalog);
+    Object.values(projectInterviews).forEach(entries => { if (Array.isArray(entries)) applySdSeed(entries); });
+    localStorage.setItem(sdInterviewSeedVersionKey, '1');
+    saveInterviewData();
+  }
+} catch (_) { /* use the in-memory SD seed when browser storage is unavailable */ }
+
 function interviewsView() {
   const entries = currentProjectInterviews();
   const modules = [...interviewModules, ...entries.map(item => item.module).filter(module => module !== 'HCM' && !interviewModules.includes(module))];
@@ -382,7 +684,7 @@ function interviewsView() {
     const cards = modules.map(module => { const count = entries.filter(item => item.module === module).length; return `<button class="interview-module-card" data-interview-module="${escapeHtml(module)}" type="button"><span>AS-IS INTERVIEW</span><strong>${escapeHtml(module)}</strong><small>${escapeHtml(interviewModuleLabel(module))} · ${count}개 항목</small><b>항목 보기 →</b></button>`; }).join('');
     return `${heading('현업 인터뷰','분석할 SAP 모듈을 선택하면 프로젝트별 As-Is 업무현황 분석 항목을 확인하고 수정할 수 있습니다.','MODULE SELECT')}<section class="interview-module-grid">${cards || '<p class="empty-import">등록된 현업 인터뷰 모듈이 없습니다.</p>'}</section>`;
   }
-  const moduleEntries = entries.filter(item => item.module === selectedInterviewModule);
+  const moduleEntries = sortInterviewItems(entries.filter(item => item.module === selectedInterviewModule));
   const rows = moduleEntries.length ? moduleEntries.map(item => `<tr><td><input class="interview-cell-input" data-interview-field="level1Code" data-interview-id="${escapeHtml(item.id)}" value="${escapeHtml(item.level1Code || '')}" aria-label="1레벨 코드" /></td><td><input class="interview-cell-input" data-interview-field="level1Name" data-interview-id="${escapeHtml(item.id)}" value="${escapeHtml(item.level1Name || '')}" aria-label="1레벨 내역" /></td><td><input class="interview-cell-input" data-interview-field="level2Code" data-interview-id="${escapeHtml(item.id)}" value="${escapeHtml(item.level2Code || '')}" aria-label="2레벨 코드" /></td><td><input class="interview-cell-input" data-interview-field="level2Name" data-interview-id="${escapeHtml(item.id)}" value="${escapeHtml(item.level2Name || '')}" aria-label="2레벨 내역" /></td><td><textarea class="interview-cell-input interview-textarea" data-interview-field="description" data-interview-id="${escapeHtml(item.id)}" aria-label="프로세스 설명">${escapeHtml(item.description || '')}</textarea></td><td><textarea class="interview-cell-input interview-textarea" data-interview-field="questions" data-interview-id="${escapeHtml(item.id)}" aria-label="프로세스 질의">${escapeHtml(item.questions || '')}</textarea></td><td><input class="interview-cell-input" data-interview-field="interviewer" data-interview-id="${escapeHtml(item.id)}" value="${escapeHtml(item.interviewer || '')}" aria-label="담당자" /></td><td><select class="interview-cell-input" data-interview-field="status" data-interview-id="${escapeHtml(item.id)}" aria-label="상태"><option ${item.status === '예정' ? 'selected' : ''}>예정</option><option ${item.status === '일정 협의' ? 'selected' : ''}>일정 협의</option><option ${item.status === '진행 중' ? 'selected' : ''}>진행 중</option><option ${item.status === '완료' ? 'selected' : ''}>완료</option></select></td><td><button class="row-action muted-action" data-project-interview-remove="${escapeHtml(item.id)}" type="button">삭제</button></td></tr>`).join('') : '<tr><td class="empty-table" colspan="9">등록된 인터뷰 항목이 없습니다.</td></tr>';
   return `${heading(`${selectedInterviewModule} As-Is 업무현황 분석서`,'레벨 코드와 내역을 분리해 업무 프로세스를 계층적으로 관리합니다.','AS-IS INTERVIEW')}<section class="module-detail-nav"><button class="module-back-button" id="back-to-interview-modules" type="button"><i>←</i><span><small>MODULE LIST</small><b>모듈 선택으로 돌아가기</b></span></button><div class="module-detail-context"><span>SELECTED MODULE</span><strong>${escapeHtml(selectedInterviewModule)}</strong><small>${escapeHtml(interviewModuleLabel(selectedInterviewModule))} · ${moduleEntries.length}개 항목</small></div><button class="new-button" id="toggle-interview-add" type="button">+ 항목 추가</button></section><form class="master-add-panel is-hidden" id="project-interview-add-form"><h2>${escapeHtml(selectedInterviewModule)} 인터뷰 항목 추가</h2><div class="interview-hierarchy-form"><input name="level1Code" placeholder="1레벨 코드 * (예: 1)" required maxlength="20" /><input name="level1Name" placeholder="1레벨 내역 * (예: 기준정보)" required maxlength="40" /><input name="level2Code" placeholder="2레벨 코드 * (예: 1.1)" required maxlength="20" /><input name="level2Name" placeholder="2레벨 내역 * (예: 영업일반)" required maxlength="100" /><input name="interviewer" placeholder="담당자" maxlength="40" /><select name="status"><option>예정</option><option>일정 협의</option><option>진행 중</option><option>완료</option></select></div><textarea class="interview-add-textarea" name="description" placeholder="프로세스 설명"></textarea><textarea class="interview-add-textarea" name="questions" placeholder="프로세스 질의 (줄바꿈으로 여러 질문 입력)"></textarea><div class="form-actions"><button class="button-secondary" id="cancel-interview-add" type="button">취소</button><button class="create-project-button" type="submit">항목 추가</button></div></form><div class="data-table project-interview-table"><table><thead><tr><th>1레벨 코드</th><th>1레벨 내역</th><th>2레벨 코드</th><th>2레벨 내역</th><th>프로세스 설명</th><th>프로세스 질의</th><th>담당자</th><th>상태</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
@@ -402,7 +704,7 @@ function adminInterviewView() {
     const cards = modules.map(module => { const count = interviewCatalog.filter(item => item.module === module).length; return `<button class="interview-module-card" data-admin-interview-module="${escapeHtml(module)}" type="button"><span>INTERVIEW MASTER</span><strong>${escapeHtml(module)}</strong><small>${escapeHtml(interviewModuleLabel(module))} · ${count}개 템플릿</small><b>항목 관리 →</b></button>`; }).join('');
     return `<div class="admin-page-heading"><p class="eyebrow">INTERVIEW MASTER</p><h1>현업 인터뷰 항목 관리</h1><p>모듈과 레벨별 코드·내역을 기준으로 As-Is 분석 템플릿을 관리합니다.</p></div><section class="master-add-panel interview-module-create"><h2>새 모듈 추가</h2><form id="interview-module-add-form"><input name="module" placeholder="모듈 코드 * (예: QM)" required maxlength="20" /><button class="create-project-button" type="submit">모듈 추가</button></form></section><section class="interview-module-grid">${cards || '<p class="empty-import">등록된 현업 인터뷰 모듈이 없습니다.</p>'}</section>`;
   }
-  const module = selectedAdminInterviewModule; const entries = interviewCatalog.filter(item => item.module === module);
+  const module = selectedAdminInterviewModule; const entries = sortInterviewItems(interviewCatalog.filter(item => item.module === module));
   const input = (field, value, label) => `<input class="master-wbs-input" data-master-interview-field="${field}" value="${escapeHtml(value || '')}" aria-label="${label}" />`;
   const rows = entries.map(item => { const editing = item.id === editingInterviewTemplateId; const fields = editing ? `<td>${input('level1Code', item.level1Code, '1레벨 코드')}</td><td>${input('level1Name', item.level1Name, '1레벨 내역')}</td><td>${input('level2Code', item.level2Code, '2레벨 코드')}</td><td>${input('level2Name', item.level2Name, '2레벨 내역')}</td><td>${input('description', item.description, '프로세스 설명')}</td><td>${input('questions', item.questions, '프로세스 질의')}<input type="hidden" data-master-interview-field="module" value="${escapeHtml(module)}" /></td>` : `<td>${escapeHtml(item.level1Code)}</td><td>${escapeHtml(item.level1Name)}</td><td>${escapeHtml(item.level2Code)}</td><td class="table-title">${escapeHtml(item.level2Name)}</td><td>${escapeHtml(item.description)}</td><td>${escapeHtml(item.questions).replaceAll('\n', '<br />')}</td>`; const actions = editing ? `<button class="row-action" data-master-interview-save="${escapeHtml(item.id)}" type="button">저장</button><button class="row-action muted-action" data-master-interview-cancel type="button">취소</button>` : `<button class="row-action" data-master-interview-edit="${escapeHtml(item.id)}" type="button">수정</button><button class="row-action muted-action" data-master-interview-remove="${escapeHtml(item.id)}" type="button">삭제</button>`; return `<tr>${fields}<td class="master-wbs-actions">${actions}</td></tr>`; }).join('') || '<tr><td class="empty-table" colspan="7">등록된 인터뷰 템플릿이 없습니다.</td></tr>';
   return `<div class="admin-page-heading"><p class="eyebrow">INTERVIEW MASTER · ${escapeHtml(module)}</p><h1>${escapeHtml(module)} 현업 인터뷰 항목</h1><p>레벨 코드와 내역을 별도로 관리하며, 새 프로젝트에 자동 복사됩니다.</p></div><section class="module-detail-nav"><button class="module-back-button" id="back-to-admin-interview-modules" type="button"><i>←</i><span><small>INTERVIEW MODULES</small><b>모듈 선택으로 돌아가기</b></span></button><div class="module-detail-context"><span>SELECTED MODULE</span><strong>${escapeHtml(module)}</strong><small>${escapeHtml(interviewModuleLabel(module))} · ${entries.length}개 템플릿</small></div><button class="button-secondary delete-module-button" id="delete-admin-interview-module" type="button">${escapeHtml(module)} 모듈 삭제</button></section><section class="master-add-panel"><h2>${escapeHtml(module)} 인터뷰 항목 추가</h2><form id="master-interview-form" class="interview-hierarchy-form"><input name="level1Code" placeholder="1레벨 코드 * (예: 1)" required maxlength="20" /><input name="level1Name" placeholder="1레벨 내역 * (예: 기준정보)" required maxlength="40" /><input name="level2Code" placeholder="2레벨 코드 * (예: 1.1)" required maxlength="20" /><input name="level2Name" placeholder="2레벨 내역 * (예: 영업일반)" required maxlength="100" /><input name="description" placeholder="프로세스 설명" maxlength="300" /><input name="questions" placeholder="프로세스 질의" maxlength="800" /><button class="create-project-button" type="submit">항목 추가</button></form></section><div class="wbs-master-toolbar"><span>총 ${entries.length}개 템플릿</span></div><div class="data-table master-interview-table"><table><thead><tr><th>1레벨 코드</th><th>1레벨 내역</th><th>2레벨 코드</th><th>2레벨 내역</th><th>프로세스 설명</th><th>프로세스 질의</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -449,7 +751,7 @@ function enhanceInterviewTemplateTable() {
 function downloadInterviewCatalog() {
   if (!window.XLSX) { notice('Excel 처리 도구를 불러오지 못했습니다. 인터넷 연결 후 다시 시도해 주세요.'); return; }
   const headers = ['L1', 'L1 내역', 'L2', 'L2 내역', '프로세스 설명', '프로세스 질의'];
-  const rows = interviewCatalog.filter(item => item.module === selectedAdminInterviewModule && !item.isDraft).map(item => [item.level1Code || '', item.level1Name || '', item.level2Code || '', item.level2Name || '', item.description || '', item.questions || '']);
+  const rows = sortInterviewItems(interviewCatalog.filter(item => item.module === selectedAdminInterviewModule && !item.isDraft)).map(item => [item.level1Code || '', item.level1Name || '', item.level2Code || '', item.level2Name || '', item.description || '', item.questions || '']);
   const sheet = window.XLSX.utils.aoa_to_sheet([headers, ...rows]); sheet['!cols'] = [{ wch:14 }, { wch:20 }, { wch:14 }, { wch:28 }, { wch:42 }, { wch:56 }];
   const workbook = window.XLSX.utils.book_new(); window.XLSX.utils.book_append_sheet(workbook, sheet, '인터뷰 항목');
   const file = new Blob([window.XLSX.write(workbook, { bookType:'xlsx', type:'array' })], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }); const url = URL.createObjectURL(file); const link = document.createElement('a');
@@ -645,3 +947,166 @@ adminViewRoot.addEventListener('change', event => { const input = event.target.c
 const adminToolbarObserver = new MutationObserver(addWbsToolbarFeatures);
 adminToolbarObserver.observe(adminViewRoot, { childList:true, subtree:true });
 try { const savedAuth = JSON.parse(sessionStorage.getItem(authStateKey)); if (savedAuth && roleLabels[savedAuth.role] && savedAuth.userId) signIn(savedAuth); } catch (_) { /* show the login screen */ }
+
+function bindProjectAdminTable() {
+  const guide = adminViewRoot.querySelector('.admin-page-heading > p:last-child'); if (guide) guide.textContent = '수정할 프로젝트 행을 선택하세요. 변경한 내용은 즉시 저장됩니다.';
+  const saveProject = (row, project) => {
+    const value = field => row.querySelector(`[data-project-field="${field}"]`)?.value.trim() || project[field] || '';
+    const name = value('name'); const client = value('client'); const startDate = value('startDate'); const endDate = value('endDate'); const state = value('state');
+    if ((!projectHasStarted(project) && (!name || !client || !startDate)) || !endDate) { notice('프로젝트명, 고객사, 시작일, 종료일을 모두 입력해 주세요.'); return; }
+    if (startDate > endDate) { notice('종료일을 시작일 이후로 입력해 주세요.'); return; }
+    if (projectHasStarted(project)) Object.assign(project, { endDate });
+    else Object.assign(project, { name, client, startDate, endDate, state, active:state !== 'COMPLETED' });
+    saveProjects(); renderProjects(); notice(`${name} 프로젝트 정보를 저장했습니다.`);
+  };
+  const activateEditor = row => {
+    if (row.dataset.projectEditing === 'true') return;
+    const project = projects.find(item => item.id === row.dataset.openProject); if (!project) return;
+    if (projectHasFinished(project)) { notice('종료된 프로젝트는 수정할 수 없습니다.'); return; }
+    const cells = row.cells; const started = projectHasStarted(project);
+    const input = (field, value, label, type = 'text', maxLength = '') => `<input class="master-wbs-input" data-project-field="${field}" value="${escapeHtml(value || '')}" aria-label="${label}" type="${type}" ${maxLength ? `maxlength="${maxLength}"` : ''} />`;
+    if (!started) {
+      cells[1].innerHTML = input('name', project.name, '프로젝트명', 'text', '60');
+      cells[2].innerHTML = input('client', project.client, '고객사', 'text', '60');
+      cells[3].innerHTML = `<select class="master-wbs-input" data-project-field="state" aria-label="프로젝트 상태"><option value="PLANNING" ${project.state === 'PLANNING' ? 'selected' : ''}>PLANNING</option><option value="IN PROGRESS" ${project.state === 'IN PROGRESS' ? 'selected' : ''}>IN PROGRESS</option><option value="COMPLETED" ${project.state === 'COMPLETED' ? 'selected' : ''}>COMPLETED</option></select>`;
+      cells[4].innerHTML = input('startDate', project.startDate, '시작일', 'month');
+    }
+    cells[5].innerHTML = input('endDate', project.endDate, '종료일', 'month');
+    row.dataset.projectEditing = 'true'; row.classList.add('is-editing');
+    row.querySelectorAll('[data-project-field]').forEach(field => field.addEventListener('change', () => saveProject(row, project)));
+  };
+  document.querySelectorAll('[data-open-project]').forEach(row => {
+    row.addEventListener('click', event => { event.stopImmediatePropagation(); activateEditor(row); }, true);
+    row.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopImmediatePropagation(); activateEditor(row); } }, true);
+  });
+}
+
+var projectEditSelectionId = null;
+var editingProjectId = null;
+function bindProjectAdminTable() {
+  if (!Array.isArray(projectEditSelectionIds)) projectEditSelectionIds = [];
+  if (!Array.isArray(editingProjectIds)) editingProjectIds = [];
+  const table = adminViewRoot.querySelector('.project-admin-table table'); if (!table) return;
+  adminViewRoot.classList.remove('fiori-project-admin');
+  const tableCard = table.closest('.project-admin-table');
+  if (false && tableCard && !tableCard.querySelector('.fiori-table-toolbar')) {
+    tableCard.insertAdjacentHTML('afterbegin', `<div class="fiori-table-toolbar"><div><h2>프로젝트</h2><span>${projects.length}개 항목</span></div><div class="fiori-table-tools"><label><span>검색</span><input id="project-table-search" type="search" placeholder="프로젝트 또는 고객사 검색" aria-label="프로젝트 검색" /></label><button id="project-table-refresh" type="button" aria-label="새로 고침">↻</button></div></div>`);
+  }
+  const search = tableCard?.querySelector('#project-table-search');
+  search?.addEventListener('input', () => {
+    const keyword = search.value.trim().toLowerCase();
+    [...table.tBodies[0].rows].forEach(row => { if (!row.dataset.openProject) return; row.hidden = !!keyword && !row.textContent.toLowerCase().includes(keyword); });
+  });
+  tableCard?.querySelector('#project-table-refresh')?.addEventListener('click', () => { if (search) { search.value = ''; search.dispatchEvent(new Event('input')); } });
+  const guide = adminViewRoot.querySelector('.admin-page-heading > p:last-child'); if (guide) guide.textContent = '행을 선택하면 프로젝트로 진입합니다. 수정하려면 체크박스로 한 건을 선택하세요.';
+  const actions = adminViewRoot.querySelector('.admin-page-action');
+  let editButton = actions?.querySelector('#edit-selected-project');
+  if (!editButton && actions) { editButton = document.createElement('button'); editButton.className = 'button-secondary'; editButton.id = 'edit-selected-project'; editButton.type = 'button'; editButton.textContent = '선택 프로젝트 수정'; actions.prepend(editButton); }
+  const headerRow = table.tHead?.rows[0];
+  if (headerRow && !headerRow.querySelector('[data-project-select-all]')) headerRow.insertAdjacentHTML('afterbegin', '<th><input data-project-select-all type="checkbox" aria-label="전체 선택" /></th>');
+  const projectRows = [...table.tBodies[0].rows].filter(row => row.dataset.openProject);
+  projectRows.forEach(row => {
+    if (!row.querySelector('[data-project-select]')) row.insertCell(0).innerHTML = `<input data-project-select="${escapeHtml(row.dataset.openProject)}" type="checkbox" aria-label="프로젝트 선택" />`;
+  });
+  const empty = table.querySelector('.empty-table'); if (empty) empty.colSpan = 7;
+  const choices = [...table.querySelectorAll('[data-project-select]')];
+  const setButtonState = () => { const checked = choices.filter(choice => choice.checked); projectRows.forEach(row => row.classList.toggle('is-selected', checked.some(choice => choice.dataset.projectSelect === row.dataset.openProject))); projectEditSelectionId = checked.length === 1 ? checked[0].dataset.projectSelect : null; };
+  choices.forEach(choice => { choice.addEventListener('click', event => event.stopPropagation()); choice.addEventListener('change', setButtonState); });
+  const selectAll = table.querySelector('[data-project-select-all]');
+  selectAll?.addEventListener('click', event => event.stopPropagation());
+  selectAll?.addEventListener('change', () => { choices.forEach(choice => { choice.checked = selectAll.checked; }); setButtonState(); });
+  projectRows.forEach(row => {
+    const projectName = row.cells[2]?.querySelector('.project-readonly'); if (projectName) projectName.classList.add('project-link');
+    const status = row.cells[4]?.querySelector('.project-readonly');
+    if (status) { status.classList.add('fiori-status'); status.classList.add(status.textContent === 'COMPLETED' ? 'status-success' : status.textContent === 'IN PROGRESS' ? 'status-information' : 'status-neutral'); }
+  });
+  setButtonState();
+  const saveProject = (row, project) => {
+    const value = field => row.querySelector(`[data-project-field="${field}"]`)?.value.trim() || project[field] || '';
+    const name = value('name'); const client = value('client'); const startDate = value('startDate'); const endDate = value('endDate'); const state = value('state');
+    if ((!projectHasStarted(project) && (!name || !client || !startDate)) || !endDate) { notice('프로젝트명, 고객사, 시작일, 종료일을 모두 입력해 주세요.'); return; }
+    if (startDate > endDate) { notice('종료일을 시작일 이후로 입력해 주세요.'); return; }
+    if (projectHasStarted(project)) Object.assign(project, { endDate });
+    else Object.assign(project, { name, client, startDate, endDate, state, active:state !== 'COMPLETED' });
+    saveProjects(); renderProjects(); notice(`${name} 프로젝트 정보를 저장했습니다.`);
+  };
+  const activateEditor = () => {
+    if (!editingProjectId) return;
+    const row = table.querySelector(`[data-open-project="${editingProjectId}"]`); const project = projects.find(item => item.id === editingProjectId);
+    if (!row || !project) return;
+    if (projectHasFinished(project)) { notice('종료된 프로젝트는 수정할 수 없습니다.'); editingProjectId = null; return; }
+    const cells = row.cells; const started = projectHasStarted(project);
+    const input = (field, value, label, type = 'text', maxLength = '') => `<input class="master-wbs-input" data-project-field="${field}" value="${escapeHtml(value || '')}" aria-label="${label}" type="${type}" ${maxLength ? `maxlength="${maxLength}"` : ''} />`;
+    if (!started) {
+      cells[2].innerHTML = input('name', project.name, '프로젝트명', 'text', '60');
+      cells[3].innerHTML = input('client', project.client, '고객사', 'text', '60');
+      cells[4].innerHTML = `<select class="master-wbs-input" data-project-field="state" aria-label="프로젝트 상태"><option value="PLANNING" ${project.state === 'PLANNING' ? 'selected' : ''}>PLANNING</option><option value="IN PROGRESS" ${project.state === 'IN PROGRESS' ? 'selected' : ''}>IN PROGRESS</option><option value="COMPLETED" ${project.state === 'COMPLETED' ? 'selected' : ''}>COMPLETED</option></select>`;
+      cells[5].innerHTML = input('startDate', project.startDate, '시작일', 'month');
+    }
+    cells[6].innerHTML = input('endDate', project.endDate, '종료일', 'month');
+    row.classList.add('is-editing');
+    row.querySelectorAll('[data-project-field]').forEach(field => { field.addEventListener('click', event => event.stopPropagation()); field.addEventListener('change', () => saveProject(row, project)); });
+  };
+  editButton?.addEventListener('click', () => { if (!projectEditSelectionId) { notice('편집할 프로젝트 행을 하나 선택해 주세요.'); return; } editingProjectId = projectEditSelectionId; renderAdmin('projects'); });
+  activateEditor();
+}
+
+var projectEditSelectionIds = [];
+var editingProjectIds = [];
+function bindProjectAdminTable() {
+  if (!Array.isArray(projectEditSelectionIds)) projectEditSelectionIds = [];
+  if (!Array.isArray(editingProjectIds)) editingProjectIds = [];
+  const table = adminViewRoot.querySelector('.project-admin-table table'); if (!table) return;
+  adminViewRoot.classList.remove('fiori-project-admin');
+  const actions = adminViewRoot.querySelector('.admin-page-action');
+  let editButton = actions?.querySelector('#edit-selected-project');
+  if (!editButton && actions) { editButton = document.createElement('button'); editButton.className = 'button-secondary'; editButton.id = 'edit-selected-project'; editButton.type = 'button'; actions.prepend(editButton); }
+  if (editButton) { editButton.disabled = false; editButton.textContent = editingProjectIds.length ? '저장' : '편집'; }
+  const headerRow = table.tHead?.rows[0];
+  if (headerRow && !headerRow.querySelector('[data-project-select-all]')) headerRow.insertAdjacentHTML('afterbegin', '<th><input data-project-select-all type="checkbox" aria-label="전체 선택" /></th>');
+  const projectRows = [...table.tBodies[0].rows].filter(row => row.dataset.openProject);
+  projectRows.forEach(row => { if (!row.querySelector('[data-project-select]')) row.insertCell(0).innerHTML = `<input data-project-select="${escapeHtml(row.dataset.openProject)}" type="checkbox" aria-label="프로젝트 선택" />`; });
+  const empty = table.querySelector('.empty-table'); if (empty) empty.colSpan = 7;
+  const choices = [...table.querySelectorAll('[data-project-select]')];
+  const setSelection = () => { const checked = choices.filter(choice => choice.checked); projectEditSelectionIds = checked.map(choice => choice.dataset.projectSelect); projectRows.forEach(row => row.classList.toggle('is-selected', projectEditSelectionIds.includes(row.dataset.openProject))); };
+  choices.forEach(choice => { choice.addEventListener('click', event => event.stopPropagation()); choice.addEventListener('change', setSelection); });
+  const selectAll = table.querySelector('[data-project-select-all]');
+  selectAll?.addEventListener('click', event => event.stopPropagation());
+  selectAll?.addEventListener('change', () => { choices.forEach(choice => { choice.checked = selectAll.checked; }); setSelection(); });
+  setSelection();
+  const saveProject = (row, project) => {
+    const value = field => row.querySelector(`[data-project-field="${field}"]`)?.value.trim() || project[field] || '';
+    const name = value('name'); const client = value('client'); const startDate = value('startDate'); const endDate = value('endDate'); const state = value('state');
+    if ((!projectHasStarted(project) && (!name || !client || !startDate)) || !endDate) { notice('프로젝트명, 고객사, 시작일, 종료일을 모두 입력해 주세요.'); return false; }
+    if (startDate > endDate) { notice('종료일을 시작일 이후로 입력해 주세요.'); return false; }
+    if (projectHasStarted(project)) Object.assign(project, { endDate });
+    else Object.assign(project, { name, client, startDate, endDate, state, active:state !== 'COMPLETED' });
+    saveProjects(); renderProjects(); return true;
+  };
+  const activateEditors = () => editingProjectIds.forEach(id => {
+    const row = table.querySelector(`[data-open-project="${id}"]`); const project = projects.find(item => item.id === id);
+    if (!row || !project) return;
+    if (projectHasFinished(project)) { notice('종료된 프로젝트는 수정할 수 없습니다.'); return; }
+    const cells = row.cells; const started = projectHasStarted(project);
+    const input = (field, value, label, type = 'text', maxLength = '') => `<input class="master-wbs-input" data-project-field="${field}" value="${escapeHtml(value || '')}" aria-label="${label}" type="${type}" ${maxLength ? `maxlength="${maxLength}"` : ''} />`;
+    if (!started) {
+      cells[2].innerHTML = input('name', project.name, '프로젝트명', 'text', '60');
+      cells[3].innerHTML = input('client', project.client, '고객사', 'text', '60');
+      cells[4].innerHTML = `<select class="master-wbs-input" data-project-field="state" aria-label="프로젝트 상태"><option value="PLANNING" ${project.state === 'PLANNING' ? 'selected' : ''}>PLANNING</option><option value="IN PROGRESS" ${project.state === 'IN PROGRESS' ? 'selected' : ''}>IN PROGRESS</option><option value="COMPLETED" ${project.state === 'COMPLETED' ? 'selected' : ''}>COMPLETED</option></select>`;
+      cells[5].innerHTML = input('startDate', project.startDate, '시작일', 'month');
+    }
+    cells[6].innerHTML = input('endDate', project.endDate, '종료일', 'month');
+    row.classList.add('is-editing');
+    row.querySelectorAll('[data-project-field]').forEach(field => field.addEventListener('click', event => event.stopPropagation()));
+  });
+  editButton?.addEventListener('click', () => {
+    if (editingProjectIds.length) {
+      const saved = editingProjectIds.every(id => { const row = table.querySelector(`[data-open-project="${id}"]`); const project = projects.find(item => item.id === id); return row && project && saveProject(row, project); });
+      if (!saved) return;
+      const count = editingProjectIds.length; editingProjectIds = []; projectEditSelectionIds = []; renderAdmin('projects'); notice(`${count}개 프로젝트 정보를 저장했습니다.`); return;
+    }
+    if (!projectEditSelectionIds.length) { notice('편집할 프로젝트 행을 선택해 주세요.'); return; }
+    editingProjectIds = [...projectEditSelectionIds]; renderAdmin('projects');
+  });
+  activateEditors();
+}
